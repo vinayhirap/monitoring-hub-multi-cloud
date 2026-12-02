@@ -43,11 +43,43 @@ def main():
     q = "SELECT * FROM aws_accounts WHERE provider = 'azure' AND status = 'active'"
     cur.execute(q + (" AND id = %s" if args.account_id else ""), (args.account_id,) if args.account_id else ())
     accounts = cur.fetchall()
-    if not accounts:
-        print("No active Azure account found. Onboard one first.")
-        return 1
+    try:
+        return _run(cur, accounts, args)
+    finally:
+        cur.close(); conn.close()
 
-    print("[1] Metric catalogue")
+
+def _catalog_diff(cur):
+    """Rows in metric_catalog (provider='azure') that the current code catalogue does not define, and vice versa.
+    A stale default row is enabled at onboarding and asks Azure Monitor for a metric that no longer exists."""
+    cur.execute("SELECT service, namespace, metric_name, category, is_default FROM metric_catalog WHERE provider='azure'")
+    db = cur.fetchall()
+    want_curated = {(svc, m[0]) for svc, v in CURATED.items() for m in v[3]}
+    want_dir = {(directory_service_key(ns), ns) for _n, ns in DIRECTORY}
+    curated_ns = {v[1] for v in CURATED.values()}
+    want_dir = {(k, ns) for k, ns in want_dir if ns not in curated_ns}
+    have_curated = {(r["service"], r["metric_name"]) for r in db if r["category"] in ("core", "extended")}
+    have_dir = {(r["service"], r["namespace"]) for r in db if r["category"] == "directory" and not r["metric_name"]}
+    extra_dir_metric_rows = [r for r in db if r["category"] == "directory" and r["metric_name"]]
+    return (sorted(have_curated - want_curated), sorted(want_curated - have_curated),
+            sorted(have_dir - want_dir), sorted(want_dir - have_dir), extra_dir_metric_rows)
+
+
+def _run(cur, accounts, args):
+    print("[0] Catalogue vs code (stale / missing rows)")
+    stale_c, missing_c, stale_d, missing_d, dir_metric_rows = _catalog_diff(cur)
+    (ok if not stale_c else fail)(f"stale curated rows in DB (not in code): {stale_c or 'none'}")
+    (ok if not missing_c else fail)(f"curated rows missing from DB: {missing_c or 'none'}")
+    (ok if not stale_d else warn)(f"stale directory rows in DB: {stale_d or 'none'}")
+    (ok if not missing_d else fail)(f"directory rows missing from DB: {missing_d or 'none'}")
+    if dir_metric_rows:
+        ok(f"{len(dir_metric_rows)} directory metric rows fetched on demand by users (expected, not an error)")
+    if not accounts:
+        print("\nNo active Azure account yet: catalogue checks only. Onboard the account, then re-run for the live checks.")
+        print(f"\n{'CATALOGUE OK' if not FAILS else 'NOT READY'}: {FAILS} failure(s)")
+        return 1 if FAILS else 0
+
+    print("\n[1] Metric catalogue")
     cur.execute("SELECT COUNT(*) n FROM metric_catalog WHERE provider='azure' AND category IN ('core','extended')")
     have = cur.fetchone()["n"]
     want = sum(len(v[3]) for v in CURATED.values())
@@ -122,7 +154,6 @@ def main():
             except Exception as e:
                 fail(f"{region}: endpoint unusable: {e}")
 
-    cur.close(); conn.close()
     print(f"\n{'READY' if not FAILS else 'NOT READY'}: {FAILS} failure(s)")
     return 1 if FAILS else 0
 
