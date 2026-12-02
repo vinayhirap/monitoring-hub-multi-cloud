@@ -190,7 +190,7 @@ PUBLISH_TABLE = [
     ("aws", "transitgateway", "*", 60, UNV, _UNV_AWS),
     ("aws", "vpn", "*", 300, UNV, "unverified: believed 5-min"),
     # Azure
-    ("azure", "vm", "VM Availability Metric", 60, REPO, _AZT + " CRITICAL_METRICS: Azure Monitor ~1-min publish for availability/error signals"),
+    ("azure", "vm", "VmAvailabilityMetric", 60, REPO, _AZT + " CRITICAL_METRICS: Azure Monitor ~1-min publish for availability/error signals"),
     ("azure", "storage_account", "Availability", 60, REPO, _AZT + " CRITICAL_METRICS: Azure Monitor ~1-min publish for availability/error signals"),
     ("azure", "sql_database", "connection_failed", 60, REPO, _AZT + " CRITICAL_METRICS: Azure Monitor ~1-min publish for availability/error signals"),
     ("azure", "app_service", "Http5xx", 60, REPO, _AZT + " CRITICAL_METRICS: Azure Monitor ~1-min publish for availability/error signals"),

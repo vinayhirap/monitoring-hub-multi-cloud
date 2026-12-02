@@ -272,7 +272,7 @@ DEFAULT_THRESHOLDS = {
     # catalogue's own: Percent, Count, Seconds, MilliSeconds). Keys are the exact catalogue metric names.
     # Compute
     'Percentage CPU': (80, 95, '>'),                              # VM + VM Scale Set
-    'VM Availability Metric': (0.99, 0.5, '<'),                   # 1 = available, 0 = unavailable (Average over the window)
+    'VmAvailabilityMetric': (0.99, 0.5, '<'),                     # REST name (display name is 'VM Availability Metric'); 1 = available, 0 = unavailable (Average over the window)
     'CPU Credits Remaining': (20, 5, '<'),                        # B-series burst credits
     'OS Disk Queue Depth': (10, 30, '>'),                         # same line as AWS VolumeQueueLength
     # Storage

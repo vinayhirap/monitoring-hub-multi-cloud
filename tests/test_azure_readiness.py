@@ -63,7 +63,7 @@ def test_critical_azure_metrics_are_alertable(td):
 
 def test_availability_style_thresholds_alert_downwards(td):
     DEFAULT_THRESHOLDS = td.DEFAULT_THRESHOLDS
-    for name in ("Availability", "VipAvailability", "DipAvailability", "VM Availability Metric"):
+    for name in ("Availability", "VipAvailability", "DipAvailability", "VmAvailabilityMetric"):
         w, c, op = DEFAULT_THRESHOLDS[name]
         assert op == "<" and w > c
 

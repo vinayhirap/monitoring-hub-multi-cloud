@@ -50,7 +50,7 @@ def test_a6_expiry_state_capacity_and_failure_metrics_are_static_only():
         "ClusterIndexWritesBlocked", "cluster_failed_node_count", "DeadLetterErrors", "DeliveryErrors",
         "DeliveryToS3.Success",
         # Azure
-        "VM Availability Metric", "Availability", "VipAvailability", "DipAvailability", "storage_percent",
+        "VM Availability Metric", "VmAvailabilityMetric", "Availability", "VipAvailability", "DipAvailability", "storage_percent",
         "dtu_consumption_percent", "NormalizedRUConsumption", "UsedMemoryPercentage",
         "node_disk_usage_percentage", "node_memory_working_set_percentage", "kube_pod_status_phase",
         "kube_node_status_condition", "SaturationShoebox", "CPU Credits Remaining", "PipelineFailedRuns",

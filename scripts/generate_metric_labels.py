@@ -40,6 +40,8 @@ from app.metric_labels import ACRONYMS, APP_UNITS, LOWER_WORDS, WORD_MAP, app_un
 # Exceptions where splitting the official name is not the wording an operator should read.
 # Keyed by the STORED (lower-case) name. Keep this list short and explain each entry.
 OVERRIDES = {
+    # Azure: the REST name of the VM availability signal is a single run-together word
+    "vmavailabilitymetric": "VM Availability Metric",
     # CloudWatch-Agent metrics: the agent's snake_case names say "used percent"; we show the concept
     "mem_used_percent": "Memory Utilization",
     "disk_used_percent": "Disk Utilization",

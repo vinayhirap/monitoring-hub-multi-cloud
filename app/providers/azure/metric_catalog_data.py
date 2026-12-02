@@ -38,7 +38,7 @@ CURATED = {
         ("Disk Write Bytes",        "Bytes",   "Total",   False, "Disk write throughput"),
         ("Disk Read Operations/Sec","CountPerSecond", "Average", False, "Disk read IOPS"),
         ("Disk Write Operations/Sec","CountPerSecond","Average", False, "Disk write IOPS"),
-        ("VM Availability Metric",  "Count",   "Average", True,  "VM uptime/health signal"),
+        ("VmAvailabilityMetric",    "Count",   "Average", True,  "VM uptime/health signal"),
         ("CPU Credits Remaining",   "Count",   "Average", False, "Burstable (B-series) CPU credits available"),
         ("OS Disk Queue Depth",     "Count",   "Average", False, "OS disk queue depth — bottleneck signal"),
     ]),

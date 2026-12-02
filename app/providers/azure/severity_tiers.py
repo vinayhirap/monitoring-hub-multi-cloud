@@ -50,7 +50,7 @@ existing 15-min extended cadence.
 # fresher value). Only availability / error signals stay critical; CPU is
 # a 5-min (standard) signal.
 CRITICAL_METRICS = {
-    "vm":              {"VM Availability Metric"},
+    "vm":              {"VmAvailabilityMetric"},
     "storage_account": {"Availability"},
     "sql_database":    {"connection_failed"},
     "app_service":     {"Http5xx", "HealthCheckStatus"},

@@ -76,6 +76,31 @@ def seed_provider(cur, provider: str, curated: dict, directory: list, directory_
     return curated_count, directory_count
 
 
+def prune_stale_curated(cur, provider: str, curated: dict) -> tuple[int, list]:
+    """Delete core/extended catalogue rows the code no longer defines (a metric renamed or dropped in
+    metric_catalog_data.py). The seed only upserts, so without this a renamed metric leaves its OLD row behind as an
+    enabled default: at onboarding it is selected and Azure Monitor is asked for a name that does not exist, which
+    fails the whole batch query for that service. Rows an account has selected are never deleted -- returned for a
+    warning instead."""
+    wanted = {(svc, m[0]) for svc, v in curated.items() for m in v[3]}
+    cur.execute("""
+        SELECT mc.id, mc.service, mc.metric_name,
+               (SELECT COUNT(*) FROM account_metric_selections ams WHERE ams.metric_id = mc.id) AS n_sel
+        FROM metric_catalog mc
+        WHERE mc.provider = %s AND mc.category IN ('core', 'extended')
+    """, (provider,))
+    removed, kept = 0, []
+    for row_id, service, metric_name, n_sel in cur.fetchall():
+        if (service, metric_name) in wanted:
+            continue
+        if n_sel:
+            kept.append((service, metric_name))
+            continue
+        cur.execute("DELETE FROM metric_catalog WHERE id = %s", (row_id,))
+        removed += 1
+    return removed, kept
+
+
 def main():
     conn = get_connection()
     cur = conn.cursor()
@@ -92,6 +117,13 @@ def main():
     az_curated, az_dir = seed_provider(cur, "azure", AZURE_CURATED, AZURE_DIRECTORY,
                                        directory_key_fn=azure_directory_service_key)
     gcp_curated, gcp_dir = seed_provider(cur, "gcp", GCP_CURATED, GCP_DIRECTORY)
+
+    removed, kept = prune_stale_curated(cur, "azure", AZURE_CURATED)
+    if removed:
+        print(f"Azure: removed {removed} stale curated catalogue row(s) no longer defined in code")
+    for svc, name in kept:
+        print(f"WARNING: Azure catalogue row ({svc}, {name!r}) is no longer in code but an account has selected it; "
+              "left in place -- deselect it in the account's metric settings, then re-run this script.")
 
     conn.commit()
     cur.close()
