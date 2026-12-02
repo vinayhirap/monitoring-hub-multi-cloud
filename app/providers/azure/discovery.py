@@ -395,9 +395,14 @@ def discover_account_resources(account: dict, secret: str) -> dict:
         ("container_instance",    lambda: _discover_container_instances(cred, sub_id, account["id"], cursor)),
         ("cdn_profile",           lambda: _discover_cdn_profiles(cred, sub_id, account["id"], cursor)),
         ("data_factory",          lambda: _discover_data_factories(cred, sub_id, account["id"], cursor)),
-        ("extended_via_resource_graph",
-         lambda: discover_extended_via_resource_graph(cred, sub_id, account["id"], cursor)["matched"]),
+        ("extended_via_resource_graph", lambda: _rg_step()),
     ]
+    rg_by_service = {}
+
+    def _rg_step():
+        out = discover_extended_via_resource_graph(cred, sub_id, account["id"], cursor)
+        rg_by_service.update(out.get("by_service") or {})
+        return out["matched"]
 
     try:
         for key, fn in steps:
@@ -412,6 +417,12 @@ def discover_account_resources(account: dict, secret: str) -> dict:
     finally:
         cursor.close()
         conn.close()
+
+    # Services only the Resource Graph sweep saw (e.g. a catalogued service with no per-type function above) now
+    # count as detected too, so onboarding / discovery auto-enable their default metrics.
+    for svc, n in rg_by_service.items():
+        if not counts.get(svc):
+            counts[svc] = n
 
     logger.info(f"Azure discovery for {account.get('account_name')}: {counts}")
     return counts
@@ -472,6 +483,36 @@ def _load_azure_namespace_map(cursor) -> dict:
     return {row[1].lower(): row[0] for row in cursor.fetchall() if row[0] and row[1]}
 
 
+def _service_key_for(arm_type: str, kind, namespace_map: dict):
+    """ARM type (+ `kind`) -> metric_catalog service key.
+
+    Microsoft.Web/sites is ONE ARM type for both Web Apps and Function Apps; they differ only by `kind`
+    ("functionapp", "functionapp,linux", ...). The catalogue registers Function Apps under the child namespace
+    Microsoft.Web/sites/functions, which no real resource ever has as its type, so a plain namespace lookup filed
+    every Function App as an App Service (a duplicate row next to the one _discover_function_apps writes, and the
+    wrong metric set). Resolve it by kind, the same rule the per-type discovery functions use."""
+    if arm_type == "microsoft.web/sites":
+        if "functionapp" in str(kind or "").lower():
+            return "function_app" if "function_app" in set(namespace_map.values()) else None
+        return namespace_map.get(arm_type)
+    return namespace_map.get(arm_type)
+
+
+def _is_system_sql_database(service_key: str, name) -> bool:
+    """The per-type SQL discovery skips the `master` system database; Resource Graph lists it, so skip it here too
+    (it is not a billable database and has no DTU/CPU metrics worth alerting on)."""
+    if service_key != "sql_database":
+        return False
+    return str(name or "").lower().rsplit("/", 1)[-1] == "master"
+
+
+def detected_service_keys(counts: dict) -> set:
+    """Service keys with at least one resource, from discover_account_resources()'s counts. The bookkeeping key
+    `extended_via_resource_graph` is a TOTAL, not a service -- it used to leak into this set (and from there into
+    enable_metrics_for_services) at onboarding."""
+    return {k for k, v in (counts or {}).items() if v and k != "extended_via_resource_graph"}
+
+
 def _scan_resource_graph(cred, sub_id, cursor):
     """
     Pure detection half of the Resource Graph sweep -- makes NO database
@@ -491,7 +532,9 @@ def _scan_resource_graph(cred, sub_id, cursor):
         return [], set()
 
     client = ResourceGraphClient(cred)
-    query = "Resources | project id, type, name, tags, location"
+    # `kind` is projected so a Function App (Microsoft.Web/sites with kind "functionapp...") is not filed as an
+    # App Service -- see _service_key_for().
+    query = "Resources | project id, type, name, tags, location, kind"
 
     matches = []
     unrecognized = set()
@@ -507,9 +550,11 @@ def _scan_resource_graph(cred, sub_id, cursor):
 
         for r in rows:
             arm_type = (r.get("type") or "").lower()
-            service_key = namespace_map.get(arm_type)
+            service_key = _service_key_for(arm_type, r.get("kind"), namespace_map)
             if not service_key:
                 unrecognized.add(arm_type)
+                continue
+            if _is_system_sql_database(service_key, r.get("name")):
                 continue
             matches.append({
                 "service_key": service_key, "id": r.get("id"),
@@ -557,7 +602,11 @@ def discover_extended_via_resource_graph(cred, sub_id, account_id, cursor) -> di
             f"{sorted(unrecognized)[:20]}"
         )
 
-    return {"matched": len(matches), "unrecognized_types": sorted(unrecognized)[:20]}
+    by_service = {}
+    for m in matches:
+        by_service[m["service_key"]] = by_service.get(m["service_key"], 0) + 1
+    return {"matched": len(matches), "by_service": by_service,
+            "unrecognized_types": sorted(unrecognized)[:20]}
 
 
 def detect_extended_service_keys(cred, sub_id, cursor) -> set:

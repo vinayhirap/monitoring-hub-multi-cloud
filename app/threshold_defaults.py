@@ -261,6 +261,58 @@ DEFAULT_THRESHOLDS = {
     'host_net_tx_bytes_per_s': (1000000, 5000000, '>'),
     'host_proc_count': (600, 1000, '>'),
     'host_uptime_seconds': (300, 60, '<'),                      # a reboot in the last 5 min / last minute
+
+    # ── Azure (2026-12, Azure readiness audit) ──────────────────────────────────────────────────────────────────────
+    # Before this block 96 of the 102 curated Azure metrics had NO entry here, so every Azure alert row was seeded
+    # with the placeholder (1,000,000 / 5,000,000 / '>') = anomaly-only: an Azure VM at 100% CPU, a SQL database at
+    # 99% storage or an Application Gateway with every backend unhealthy would never raise a static alert. AWS has a
+    # real line for 140 of its 244 metrics. Same conventions as the AWS entries above: conservative starting points,
+    # editable per account in Settings; volume / byte-count metrics are deliberately left WITHOUT a line (they fall
+    # to FALLBACK_THRESHOLD = anomaly-only, exactly like AWS NetworkIn/Out). Units are the STORED units (the
+    # catalogue's own: Percent, Count, Seconds, MilliSeconds). Keys are the exact catalogue metric names.
+    # Compute
+    'Percentage CPU': (80, 95, '>'),                              # VM + VM Scale Set
+    'VM Availability Metric': (0.99, 0.5, '<'),                   # 1 = available, 0 = unavailable (Average over the window)
+    'CPU Credits Remaining': (20, 5, '<'),                        # B-series burst credits
+    'OS Disk Queue Depth': (10, 30, '>'),                         # same line as AWS VolumeQueueLength
+    # Storage
+    'Availability': (99, 95, '<'),                                # Storage Account + Key Vault, % successful requests
+    'SuccessServerLatency': (500, 2000, '>'),                     # ms
+    'SuccessE2ELatency': (1000, 5000, '>'),                       # ms
+    # Azure SQL Database
+    'cpu_percent': (80, 95, '>'),
+    'dtu_consumption_percent': (80, 95, '>'),
+    'storage_percent': (80, 90, '>'),
+    'connection_failed': (5, 20, '>'),
+    'deadlock': (1, 5, '>'),
+    # App Service + Functions (Http5xx is shared; same line as AWS 5XXError)
+    'Http5xx': (1, 5, '>'),
+    'AverageResponseTime': (1, 3, '>'),                           # seconds
+    # AKS
+    'node_cpu_usage_percentage': (80, 95, '>'),
+    'node_memory_working_set_percentage': (80, 90, '>'),
+    'node_disk_usage_percentage': (80, 90, '>'),
+    'kube_pod_status_phase': (5, 20, '>'),                        # pods in Failed/Pending/Unknown (collector sums these)
+    # Cosmos DB
+    'NormalizedRUConsumption': (80, 95, '>'),
+    'ServerSideLatency': (100, 500, '>'),                         # ms
+    # Cache for Redis
+    'PercentProcessorTime': (80, 95, '>'),
+    'UsedMemoryPercentage': (80, 95, '>'),
+    'serverLoad': (70, 90, '>'),
+    # Service Bus / Event Hubs (ThrottledRequests already defined above and is shared)
+    'ServerErrors': (1, 5, '>'),
+    'ActiveMessages': (1000, 10000, '>'),                         # same line as AWS SQS visible messages
+    # Load Balancer / Application Gateway
+    'VipAvailability': (99, 90, '<'),
+    'DipAvailability': (99, 90, '<'),
+    'UnhealthyHostCount': (1, 3, '>'),                            # Azure spelling; AWS's 'UnHealthyHostCount' differs in case
+    # Key Vault / CDN / Data Factory
+    'ServiceApiLatency': (500, 2000, '>'),                        # ms
+    'SaturationShoebox': (75, 90, '>'),
+    'TotalLatency': (1000, 3000, '>'),                            # ms (Front Door / CDN)
+    'PipelineFailedRuns': (1, 3, '>'),
+    'ActivityFailedRuns': (1, 5, '>'),
 }
 
 # PLACEHOLDER thresholds (2026-09-20 alerts audit)
@@ -395,7 +447,7 @@ STATIC_ONLY_METRIC_PREFIXES = (
 # (e.g. GCP "up", Azure "Availability"). Same rule as above: state / availability, capacity %, saturation.
 STATIC_ONLY_METRIC_NAMES = frozenset({
     # Azure
-    "vm availability metric", "cpu credits remaining", "availability", "vipavailability", "dipavailability",
+    "vm availability metric", "vmavailabilitymetric", "cpu credits remaining", "availability", "vipavailability", "dipavailability",
     "storage_percent", "dtu_consumption_percent", "normalizedruconsumption", "usedmemorypercentage",
     "node_disk_usage_percentage", "node_memory_working_set_percentage",
     "kube_pod_status_phase", "kube_node_status_condition", "saturationshoebox",

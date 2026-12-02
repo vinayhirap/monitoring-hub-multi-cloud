@@ -55,6 +55,12 @@ logger = logging.getLogger(__name__)
 
 _BATCH_SIZE = 50  # Azure Monitor Metrics Batch API hard limit per call
 
+# Resource locations the regional batch endpoint cannot serve.
+_GLOBAL_LOCATIONS = {"global", "world", "worldwide"}
+
+# A resource discovery has not re-seen for this long is treated as deleted (AWS uses the same 48 h).
+STALE_RESOURCE_HOURS = 48
+
 
 def _enabled_azure_metrics(cur, account_id: int, categories=None, only_metric_names=None):
     """{(namespace, service): {metric_name, ...}} for this account's enabled
@@ -205,6 +211,14 @@ def collect_account_metrics(account: dict, categories=None, only_metric_names=No
             clients[res_region] = MetricsClient(f"https://{res_region}.metrics.monitor.azure.com", cred)
         return clients[res_region]
 
+    arm = {}
+
+    def _arm_client():
+        if "c" not in arm:
+            from azure.monitor.query import MetricsQueryClient
+            arm["c"] = MetricsQueryClient(cred)
+        return arm["c"]
+
     conn = get_connection(); cur = conn.cursor(dictionary=True)
     try:
         by_service = _enabled_azure_metrics(
@@ -214,10 +228,15 @@ def collect_account_metrics(account: dict, categories=None, only_metric_names=No
             return result
 
         for (namespace, service), metric_names in by_service.items():
+            # Rows not re-seen by discovery for STALE_RESOURCE_HOURS are resources deleted in Azure: querying them
+            # returns errors every cycle forever. Same guard AWS has (app/collector/metrics/runner.py), made safe
+            # for Azure by the recurring discovery loop in multicloud_scheduler.py (before it, discovery ran only
+            # at onboarding / manual sync, so this filter would have silenced every resource after 48 h).
             cur.execute("""
                 SELECT id, resource_id, name, region FROM resources
                 WHERE aws_account_id = %s AND resource_type = %s
-            """, (account["id"], service))
+                  AND (last_seen_at IS NULL OR last_seen_at >= DATE_SUB(NOW(), INTERVAL %s HOUR))
+            """, (account["id"], service, STALE_RESOURCE_HOURS))
             resources = cur.fetchall()
             if not resources:
                 continue
@@ -225,8 +244,15 @@ def collect_account_metrics(account: dict, categories=None, only_metric_names=No
             query_namespace = _NAMESPACE_OVERRIDES.get(service, namespace)
 
             by_region = {}
+            global_resources = []
             for r in resources:
                 res_region = _normalize_region(r.get("region")) or region
+                if res_region in _GLOBAL_LOCATIONS:
+                    # Front Door / CDN profiles are "global": there is no https://global.metrics.monitor.azure.com,
+                    # so the batch endpoint can never serve them (every call failed with a DNS error). They go
+                    # through the per-resource ARM metrics API instead.
+                    global_resources.append(r)
+                    continue
                 if not _VALID_AZURE_REGION_RE.match(res_region):
                     result["errors"].append(f"{service}: resource {r['resource_id']} has invalid region {res_region!r} -- skipped")
                     continue
@@ -238,6 +264,8 @@ def collect_account_metrics(account: dict, categories=None, only_metric_names=No
                         chunk = region_resources[start:start + _BATCH_SIZE]
                         _run_call(_client_for(res_region), MetricAggregationType, query_namespace,
                                   service, chunk, call, result)
+                if global_resources:
+                    _run_global_call(_arm_client(), query_namespace, service, global_resources, call, result)
     finally:
         cur.close(); conn.close()
 
@@ -347,6 +375,47 @@ def _run_call(client, agg_type, namespace, service, chunk, call, result):
         result["pushed"] += len(metrics_rows)
     if history_rows:
         write_metric_history_batch(history_rows)
+
+
+def _run_global_call(client, namespace, service, resources, call, result):
+    """Per-resource query through the ARM metrics API (MetricsQueryClient.query_resource) for resources that have no
+    regional batch endpoint (Front Door / CDN profiles). One call per resource per plan call; global resources are
+    few (a handful of profiles per subscription), so the call volume stays far below the 1M/month free ceiling."""
+    attr = _AGG_ATTR[call["statistic"]]
+    for resource_row in resources:
+        kwargs = dict(
+            metric_names=list(call["names"]),
+            timespan=timedelta(seconds=call["window_seconds"]),
+            granularity=timedelta(minutes=call["grain_minutes"]),
+            aggregations=[call["statistic"]],       # "Average" / "Total" / ... -- the SDK's own enum values
+            metric_namespace=namespace,
+        )
+        if call["filter"]:
+            kwargs["filter"] = call["filter"]
+        try:
+            query_result = client.query_resource(resource_row["resource_id"], **kwargs)
+        except Exception as e:
+            result["errors"].append(f"{service} ({namespace}, {call['statistic']}, global): {e}")
+            _record_usage(1)
+            continue
+        _record_usage(1)
+        metrics_rows, history_rows = [], []
+        for metric in query_result.metrics:
+            for ts_elem in metric.timeseries:
+                latest = None
+                for point in ts_elem.data or []:
+                    value = getattr(point, attr, None)
+                    if value is None:
+                        continue
+                    history_rows.append((resource_row["id"], metric.name, float(value), point.timestamp))
+                    latest = value
+                if latest is not None:
+                    metrics_rows.append((resource_row["id"], metric.name, float(latest)))
+        if metrics_rows:
+            write_metrics_batch(metrics_rows)
+            result["pushed"] += len(metrics_rows)
+        if history_rows:
+            write_metric_history_batch(history_rows)
 
 
 def _pod_phase_rows(resource_row, metric, attr, metrics_rows, history_rows):

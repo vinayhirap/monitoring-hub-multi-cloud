@@ -16,7 +16,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.db import get_connection
-from app.providers.azure.metric_catalog_data import CURATED as AZURE_CURATED, DIRECTORY as AZURE_DIRECTORY
+from app.providers.azure.metric_catalog_data import (
+    CURATED as AZURE_CURATED, DIRECTORY as AZURE_DIRECTORY, directory_service_key as azure_directory_service_key,
+)
 from app.providers.gcp.metric_catalog_data import CURATED as GCP_CURATED, DIRECTORY as GCP_DIRECTORY
 
 # SECURITY: see scripts/seed_metric_catalog.py's matching comment --
@@ -24,7 +26,7 @@ from app.providers.gcp.metric_catalog_data import CURATED as GCP_CURATED, DIRECT
 # fixed the identical way, reusing app.db.get_connection().
 
 
-def seed_provider(cur, provider: str, curated: dict, directory: list) -> tuple[int, int]:
+def seed_provider(cur, provider: str, curated: dict, directory: list, directory_key_fn=None) -> tuple[int, int]:
     curated_count = 0
     for service_key, (display_name, namespace, category, metrics) in curated.items():
         for metric_name, unit, statistic, is_default, description in metrics:
@@ -54,7 +56,8 @@ def seed_provider(cur, provider: str, curated: dict, directory: list) -> tuple[i
     for display_name, namespace in directory:
         if namespace in curated_namespaces:
             continue
-        service_key = namespace.split(".")[0].split("/")[-1].lower().replace(" ", "-")
+        service_key = (directory_key_fn(namespace) if directory_key_fn
+                       else namespace.split(".")[0].split("/")[-1].lower().replace(" ", "-"))
         cur.execute("""
             INSERT INTO metric_catalog
                 (service, namespace, display_service, metric_name,
@@ -77,7 +80,17 @@ def main():
     conn = get_connection()
     cur = conn.cursor()
 
-    az_curated, az_dir = seed_provider(cur, "azure", AZURE_CURATED, AZURE_DIRECTORY)
+    # Azure directory rows seeded by an older version of this script all carry service = 'microsoft' (see
+    # app.providers.azure.metric_catalog_data.directory_service_key). Drop those that no account has selected so the
+    # re-seed below does not leave a stale duplicate next to each correctly-keyed row.
+    cur.execute("""
+        DELETE mc FROM metric_catalog mc
+        LEFT JOIN account_metric_selections ams ON ams.metric_id = mc.id
+        WHERE mc.provider = 'azure' AND mc.service = 'microsoft' AND mc.category = 'directory'
+          AND ams.metric_id IS NULL
+    """)
+    az_curated, az_dir = seed_provider(cur, "azure", AZURE_CURATED, AZURE_DIRECTORY,
+                                       directory_key_fn=azure_directory_service_key)
     gcp_curated, gcp_dir = seed_provider(cur, "gcp", GCP_CURATED, GCP_DIRECTORY)
 
     conn.commit()

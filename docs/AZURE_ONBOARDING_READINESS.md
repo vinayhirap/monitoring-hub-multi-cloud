@@ -1,0 +1,39 @@
+# Azure onboarding: readiness runbook
+
+## 1. One-time, per server (dev, then prod)
+```
+cd /opt/monitoring-hub/app
+/opt/monitoring-hub/venv/bin/python3 migrate.py apply --all-pending
+/opt/monitoring-hub/venv/bin/python3 scripts/seed_multicloud_metric_catalog.py   # NOT run by setup.sh / update.sh
+cd frontend && npm install --silent && npm run build && cd ..
+sudo systemctl restart monitoring-hub
+```
+Re-run the seed after every pull that touches `app/providers/*/metric_catalog_data.py`.
+The seed now also removes legacy Azure directory rows keyed `microsoft` that no account has selected.
+
+## 2. Azure side (per subscription)
+Create an app registration / service principal, then assign on the subscription:
+- **Reader** (discovery, Resource Graph)
+- **Monitoring Reader** (metric definitions and metric values)
+- **Cost Management Reader** (only if Azure cost is wanted)
+
+`Microsoft.Insights` must be *Registered* in the subscription (Subscriptions > Resource providers).
+
+## 3. Onboard
+Accounts > Add > Azure > Test Connection. Any "Warning:" text lists a missing catalog seed, an unregistered provider,
+or missing Monitoring Reader. Resolve warnings before saving.
+
+## 4. Verify (live)
+```
+/opt/monitoring-hub/venv/bin/python3 scripts/azure_readiness_check.py
+```
+Checks catalog seed, directory keys, provider registration, stale rows, every catalog metric name against Azure Monitor's
+metric definitions for one real resource per service, and regional endpoint resolution. Exit 1 = not ready.
+Then: `journalctl -u monitoring-hub --since "20 min ago" | grep -i -E "azure|multicloud"` (expect a
+`[multicloud:azure:discovery] cycle complete` line within 15 min; tune with `AZURE_DISCOVERY_INTERVAL_SECONDS`, min 300).
+
+## 5. Known limits
+- `HealthCheckStatus` shares one default line with AWS Route53 ((1,1,'<'); Azure reports 0-100), so it only fires near 0%.
+- Azure `Network In/Out Total` has no anomaly floor (the floor table is a pinned agreement); idle VMs may be noisy.
+- Front Door / CDN profiles use the per-resource ARM metrics API (global resources have no regional endpoint).
+- Azure cost and CSPM have not been verified against a live subscription.

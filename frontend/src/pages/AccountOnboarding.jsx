@@ -328,9 +328,11 @@ export default function AccountOnboarding() {
         setDetectedServices(r.detected_services || []);
         setTestMsg(
           r.detected_services && r.detected_services.length
-            ? `Verified — ${r.resource_groups_visible} resource group(s) visible, ${r.detected_services.length} service type(s) detected`
+            ? `Verified — ${r.resource_groups_visible} resource group(s) visible, ${r.detected_services.length} service type(s) detected` +
+              (r.warnings && r.warnings.length ? ` — Warning: ${r.warnings.join(" | ")}` : "")
             : `Verified — ${r.resource_groups_visible} resource group(s) visible (no extra service types detected yet; ` +
               `defaults will be applied instead)`
+            + (r.warnings && r.warnings.length ? ` — Warning: ${r.warnings.join(" | ")}` : "")
         );
       } else if (provider === "gcp") {
         const r = await testGcpCredentials({

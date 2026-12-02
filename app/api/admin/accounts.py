@@ -630,7 +630,7 @@ def add_account(payload: dict = Body(...), current_user: dict = Depends(require_
                 seed_account_defaults(new_id, provider=provider_name)
         elif provider_name == "azure":
             from app.api.metric_catalog import enable_metrics_for_services
-            from app.providers.azure.discovery import discover_account_resources
+            from app.providers.azure.discovery import discover_account_resources, detected_service_keys
 
             detected = set()
             try:
@@ -643,7 +643,7 @@ def add_account(payload: dict = Body(...), current_user: dict = Depends(require_
                 }
                 secret = (payload.get("client_secret") or "").strip()
                 counts = discover_account_resources(account_for_discovery, secret)
-                detected = {k for k, v in counts.items() if v}
+                detected = detected_service_keys(counts)
             except Exception as e:
                 logger.warning(f"Azure onboarding auto-detection failed, falling back to template: {e}")
 
@@ -998,6 +998,13 @@ def test_azure_credentials(payload: dict = Body(...), current_user: dict = Depen
         logger.warning(f"test-azure-credentials service detection skipped: {e}")
 
     result["detected_services"] = detected_services
+    try:
+        result["warnings"] = get_provider("azure").preflight({
+            "tenant_id": tenant_id, "client_id": client_id,
+            "subscription_id": subscription_id, "client_secret": client_secret,
+        })
+    except Exception as e:
+        result["warnings"] = [f"Preflight could not run: {e}"]
     return result
 
 

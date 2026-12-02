@@ -39,6 +39,57 @@ class AzureProvider(CloudProvider):
             "resource_groups_visible": group_count,
         }
 
+    def preflight(self, account: dict) -> list:
+        """Non-fatal readiness checks run by Test Connection AFTER validate_credentials() passed. Returns a list of
+        human-readable warnings (empty = all good). validate_credentials only proves Reader on the subscription;
+        an account can pass that and still collect nothing, so check the three things that make that happen:
+        the metric catalog is seeded, Microsoft.Insights is registered, and the principal can read metric
+        definitions (Monitoring Reader). Never raises."""
+        warnings = []
+        try:
+            from app.db import get_connection
+            conn = get_connection(); cur = conn.cursor()
+            try:
+                cur.execute("SELECT COUNT(*) FROM metric_catalog WHERE provider = 'azure' AND category IN ('core','extended')")
+                if not cur.fetchone()[0]:
+                    warnings.append("The Azure metric catalog is empty: run 'python scripts/seed_multicloud_metric_catalog.py' "
+                                    "on this server, otherwise no Azure metrics will be enabled for this account.")
+            finally:
+                cur.close(); conn.close()
+        except Exception as e:
+            warnings.append(f"Could not check the Azure metric catalog: {e}")
+
+        try:
+            from azure.identity import ClientSecretCredential
+            from azure.mgmt.resource.resources import ResourceManagementClient
+            from azure.mgmt.monitor import MonitorManagementClient
+            from app.credentials import load_credential
+
+            secret = account.get("client_secret") or load_credential(account.get("id"))
+            cred = ClientSecretCredential(tenant_id=(account.get("tenant_id") or "").strip(),
+                                          client_id=(account.get("client_id") or "").strip(), client_secret=secret)
+            sub = (account.get("subscription_id") or "").strip()
+            rm = ResourceManagementClient(cred, sub)
+            try:
+                state = (rm.providers.get("Microsoft.Insights").registration_state or "").lower()
+                if state != "registered":
+                    warnings.append(f"Resource provider Microsoft.Insights is '{state or 'unknown'}' in this subscription; "
+                                    "register it (Subscriptions > Resource providers) or Azure Monitor metric reads will fail.")
+            except Exception as e:
+                warnings.append(f"Could not read the Microsoft.Insights registration: {e}")
+            try:
+                first = next(iter(rm.resources.list()), None)
+                if first is None:
+                    warnings.append("The subscription has no resources yet, so metric access (Monitoring Reader) could not be verified.")
+                else:
+                    list(MonitorManagementClient(cred, sub).metric_definitions.list(first.id))
+            except Exception as e:
+                warnings.append("Metric definitions could not be read; assign the 'Monitoring Reader' role to the service "
+                                f"principal on the subscription. Detail: {e}")
+        except Exception as e:
+            warnings.append(f"Preflight could not run: {e}")
+        return warnings
+
     def get_console_url(self, account: dict, resource_id: str, region: str,
                          service: str | None = None,
                          resource_name: str | None = None,
@@ -64,7 +115,7 @@ class AzureProvider(CloudProvider):
     def discover_resources(self) -> None:
         from app.db import get_connection
         from app.credentials import load_credential
-        from app.providers.azure.discovery import discover_account_resources
+        from app.providers.azure.discovery import discover_account_resources, detected_service_keys
 
         conn = get_connection()
         cursor = conn.cursor(dictionary=True)
@@ -93,7 +144,7 @@ class AzureProvider(CloudProvider):
                 # list calls, so nothing here depends on the resources
                 # being tagged.
                 from app.api.metric_catalog import enable_metrics_for_services
-                detected = {k for k, v in counts.items() if v}
+                detected = detected_service_keys(counts)
                 result = enable_metrics_for_services(account["id"], detected, provider="azure", source="discovered")
                 if result["added"]:
                     import logging

@@ -71,6 +71,7 @@ the policy above. run_once() also still exists, unchanged in shape, for
 any manual/standalone single-cycle caller; it now runs every tier in one
 untiered pass when categories=None, same behavior as before this patch.
 """
+import os
 import time
 import logging
 import threading
@@ -90,6 +91,18 @@ AZURE_STANDARD_INTERVAL_SECONDS = 300         #  5 min (unchanged core cadence)
 AZURE_LOW_INTERVAL_SECONDS = 900              # 15 min
 AZURE_EXTENDED_INTERVAL_SECONDS = 900         # 15 min (unchanged for non-slow extended)
 AZURE_SLOW_EXTENDED_INTERVAL_SECONDS = 3600   # 60 min
+
+# Recurring Azure resource discovery (ARM list calls are free; AWS rediscovers every 15 min). Before this existed
+# Azure discovery ran only at onboarding / manual sync, so new resources were never monitored and deleted ones were
+# queried forever. Override with AZURE_DISCOVERY_INTERVAL_SECONDS (floor 300 s, to stay far inside ARM throttling).
+def _azure_discovery_interval() -> int:
+    try:
+        return max(300, int(os.getenv("AZURE_DISCOVERY_INTERVAL_SECONDS", "900")))
+    except ValueError:
+        return 900
+
+
+AZURE_DISCOVERY_INTERVAL_SECONDS = _azure_discovery_interval()
 
 # ── GCP intervals (seconds) -- cost-driven, mirrors AWS's own tiering ──
 GCP_CRITICAL_INTERVAL_SECONDS = 120           #  2 min (matches AWS critical)
@@ -145,6 +158,23 @@ def _run_azure_pass(tier_label, only_metric_names, categories, window_seconds=60
         )
     except Exception as e:
         logger.error(f"[multicloud:azure:{tier_label}] collection cycle crashed: {e}")
+
+
+def _run_azure_discovery():
+    """One discovery cycle for every active Azure account, then the same environment re-classification AWS runs
+    after its discovery. Never raises."""
+    try:
+        from app.providers.registry import get_provider
+        import app.providers  # noqa: F401  (registers the providers)
+        get_provider("azure").discover_resources()
+        try:
+            from app.collector.env_sync import sync_after_discovery
+            sync_after_discovery()
+        except Exception as e:
+            logger.warning(f"[multicloud:azure:discovery] env sync failed (non-fatal): {e}")
+        logger.info("[multicloud:azure:discovery] cycle complete")
+    except Exception as e:
+        logger.error(f"[multicloud:azure:discovery] cycle crashed: {e}")
 
 
 def _run_gcp_pass(tier_label, only_metric_names, categories, window_seconds=600):
@@ -216,6 +246,7 @@ def run_loop(
         "gcp_critical": 0.0, "azure_standard": 0.0, "azure_low": 0.0,
         "azure_extended": 0.0, "azure_slow_extended": 0.0,
         "gcp_standard": 0.0, "gcp_low": 0.0, "gcp_extended": 0.0,
+        "azure_discovery": 0.0,
     }
 
     while not _stop_event.is_set():
@@ -225,6 +256,11 @@ def run_loop(
             return
 
         now = time.time()
+
+        # Discovery first (0.0 -> runs on the very first tick), so metric passes see fresh resource rows.
+        if now - last["azure_discovery"] >= AZURE_DISCOVERY_INTERVAL_SECONDS:
+            _run_azure_discovery()
+            last["azure_discovery"] = now
 
         # Azure critical runs every tick (Azure's tick rate = the fastest
         # configured interval across both clouds). GCP critical is gated

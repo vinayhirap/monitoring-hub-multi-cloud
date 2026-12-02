@@ -199,3 +199,18 @@ DIRECTORY = [
     ("Azure API Management",        "Microsoft.ApiManagement/service"),
     ("Azure Container Registry",    "Microsoft.ContainerRegistry/registries"),
 ]
+
+
+def directory_service_key(namespace: str) -> str:
+    """Service key for a DIRECTORY (namespace-only) entry.
+
+    scripts/seed_multicloud_metric_catalog.py used to derive this as
+    namespace.split(".")[0].split("/")[-1] -- fine for GCP ("kubernetes.io/..." -> "kubernetes") but for EVERY Azure
+    namespace, all of which start "Microsoft.", that is the literal string "microsoft". All 20 Azure directory
+    services therefore shared ONE service key: the Resource Graph sweep filed Azure Firewall, PostgreSQL, Synapse,
+    Logic Apps, ... resources under resource_type "microsoft", and the collector then queried that mixed bag against
+    each namespace in turn. The key is now derived from the part after "Microsoft." with "/" -> "_"
+    ("Microsoft.Network/azureFirewalls" -> "network_azurefirewalls"), unique per namespace and never one of the
+    curated keys above."""
+    rest = namespace.split(".", 1)[1] if namespace.lower().startswith("microsoft.") else namespace
+    return rest.replace("/", "_").replace(" ", "-").lower()
