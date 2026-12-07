@@ -81,6 +81,14 @@ OVERRIDES = {
     "mysql/replication/seconds_behind_master": "MySQL Replication Lag (Seconds)",
     "postgresql/replication/replica_byte_lag": "PostgreSQL Replication Lag (Bytes)",
     "cpu/utilizations": "CPU Utilization", "memory/utilizations": "Memory Utilization",
+    # GCP names that tokenise badly or collide with a more specific meaning (2026-12 GCP readiness audit)
+    "container/cpu/utilizations": "CPU Utilization", "container/memory/utilizations": "Memory Utilization",
+    "container/instance_count": "Container Instances", "container/billable_instance_time": "Billable Instance Time",
+    "container/startup_latencies": "Cold Start Latency",
+    "send_request_count": "Publish Requests", "pull_ack_request_count": "Pull Acknowledge Requests",
+    "document/read_ops_count": "Document Reads", "document/write_ops_count": "Document Writes",
+    "document/delete_ops_count": "Document Deletes",
+    "api/request_count": "API Requests",
     "stats/cpu_utilization": "Redis CPU Utilization", "stats/cache_hit_ratio": "Cache Hit Ratio",
     "stats/memory/usage_ratio": "Memory Usage Ratio", "storage/stored_bytes": "Stored Bytes",
     # names the app generates itself (not in any catalogue)

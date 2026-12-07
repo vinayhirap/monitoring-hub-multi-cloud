@@ -198,9 +198,10 @@ def _resolve_spanner_instance(project_id, labels, resource_id_map, numeric_id_ma
 
 
 def _resolve_firestore_database(project_id, labels, resource_id_map, numeric_id_map):
-    # firestore_instance resource: project_id, database (the database
-    # ID, e.g. "(default)").
-    database = labels.get("database")
+    # firestore_instance and firestore.googleapis.com/Database resources both
+    # carry database_id (e.g. "(default)"); "database" is accepted as a
+    # fallback for series that use that spelling.
+    database = labels.get("database_id") or labels.get("database")
     if not database:
         return None
     return resource_id_map.get(f"projects/{project_id}/databases/{database}")

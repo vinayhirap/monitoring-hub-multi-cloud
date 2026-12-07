@@ -106,7 +106,7 @@ DEMOTIONS = {
     ("gcp", "compute_instance", "network/sent_bytes_count"): LOW,
     ("gcp", "gcs_bucket", "api/request_count"): LOW,
     ("gcp", "cloud_run_service", "request_count"): LOW,
-    ("gcp", "cloud_run_service", "instance_count"): LOW,
+    ("gcp", "cloud_run_service", "container/instance_count"): LOW,
 }
 
 # $ per 1,000 metrics requested (CloudWatch GetMetricData list price, US East). Azure platform-metric reads

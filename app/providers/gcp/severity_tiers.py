@@ -50,7 +50,7 @@ LOW_METRICS = {
         "mysql/replication/seconds_behind_master",
         "postgresql/replication/replica_byte_lag",
     },
-    "cloud_run_service": {"billable_instance_time", "startup_latencies"},
+    "cloud_run_service": {"container/billable_instance_time", "container/startup_latencies"},
 }
 
 # Removed from collection: cpu/usage_time duplicates cpu/utilization, and

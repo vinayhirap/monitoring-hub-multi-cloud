@@ -82,16 +82,19 @@ def prune_stale_curated(cur, provider: str, curated: dict) -> tuple[int, list]:
     enabled default: at onboarding it is selected and Azure Monitor is asked for a name that does not exist, which
     fails the whole batch query for that service. Rows an account has selected are never deleted -- returned for a
     warning instead."""
-    wanted = {(svc, m[0]) for svc, v in curated.items() for m in v[3]}
+    # Keyed on (service, namespace, metric_name): the table's unique key is (provider, namespace, metric_name), so a
+    # metric MOVED to another namespace (GCP Cloud Run request_count: run.googleapis.com/container ->
+    # run.googleapis.com) is a new row and the old one is stale even though service + name are unchanged.
+    wanted = {(svc, v[1], m[0]) for svc, v in curated.items() for m in v[3]}
     cur.execute("""
-        SELECT mc.id, mc.service, mc.metric_name,
+        SELECT mc.id, mc.service, mc.namespace, mc.metric_name,
                (SELECT COUNT(*) FROM account_metric_selections ams WHERE ams.metric_id = mc.id) AS n_sel
         FROM metric_catalog mc
         WHERE mc.provider = %s AND mc.category IN ('core', 'extended')
     """, (provider,))
     removed, kept = 0, []
-    for row_id, service, metric_name, n_sel in cur.fetchall():
-        if (service, metric_name) in wanted:
+    for row_id, service, namespace, metric_name, n_sel in cur.fetchall():
+        if (service, namespace, metric_name) in wanted:
             continue
         if n_sel:
             kept.append((service, metric_name))
@@ -118,12 +121,13 @@ def main():
                                        directory_key_fn=azure_directory_service_key)
     gcp_curated, gcp_dir = seed_provider(cur, "gcp", GCP_CURATED, GCP_DIRECTORY)
 
-    removed, kept = prune_stale_curated(cur, "azure", AZURE_CURATED)
-    if removed:
-        print(f"Azure: removed {removed} stale curated catalogue row(s) no longer defined in code")
-    for svc, name in kept:
-        print(f"WARNING: Azure catalogue row ({svc}, {name!r}) is no longer in code but an account has selected it; "
-              "left in place -- deselect it in the account's metric settings, then re-run this script.")
+    for label, prov, curated in (("Azure", "azure", AZURE_CURATED), ("GCP", "gcp", GCP_CURATED)):
+        removed, kept = prune_stale_curated(cur, prov, curated)
+        if removed:
+            print(f"{label}: removed {removed} stale curated catalogue row(s) no longer defined in code")
+        for svc, name in kept:
+            print(f"WARNING: {label} catalogue row ({svc}, {name!r}) is no longer in code but an account has selected it; "
+                  "left in place -- deselect it in the account's metric settings, then re-run this script.")
 
     conn.commit()
     cur.close()

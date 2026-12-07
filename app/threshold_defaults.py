@@ -313,6 +313,50 @@ DEFAULT_THRESHOLDS = {
     'TotalLatency': (1000, 3000, '>'),                            # ms (Front Door / CDN)
     'PipelineFailedRuns': (1, 3, '>'),
     'ActivityFailedRuns': (1, 5, '>'),
+
+    # ── GCP (2026-12, GCP readiness audit) ──────────────────────────────────────────────────────────────────────────
+    # Before this block none of the 84 curated GCP metrics had an entry, so every GCP alert row was seeded with the
+    # placeholder (anomaly-only): a Cloud SQL disk at 99% or a Pub/Sub subscription with a day-old backlog would never
+    # raise a static alert. Same conventions as Azure above: conservative starting points, editable per account;
+    # volume / byte-count metrics (network, disk ops, storage size, request counts, BigQuery, Firestore) are left
+    # WITHOUT a line and fall to the anomaly-only fallback. Units are the STORED units: the collector multiplies every
+    # catalogue "Percent" metric by 100 (GCP reports 0-1 fractions), converts Cloud Functions ns -> ms, and the
+    # catalogue's Seconds / MilliSeconds are used as written. Keys are the exact catalogue metric names (several are
+    # shared by two services -- cpu/utilization by Compute Engine + Cloud SQL, request_latencies only by Cloud Run --
+    # and mean the same thing in both).
+    # Compute Engine / Cloud SQL
+    'cpu/utilization': (80, 95, '>'),
+    'memory/utilization': (85, 95, '>'),                           # Cloud SQL
+    'disk/utilization': (80, 90, '>'),                             # Cloud SQL storage used
+    'up': (0.99, 0.5, '<'),                                        # Cloud SQL; 1 = up (Average over the window)
+    'mysql/replication/seconds_behind_master': (30, 300, '>'),
+    'postgresql/replication/replica_byte_lag': (104857600, 1073741824, '>'),   # 100 MB / 1 GB
+    # Cloud Run
+    'container/cpu/utilizations': (80, 95, '>'),
+    'container/memory/utilizations': (80, 90, '>'),
+    'request_latencies': (1000, 5000, '>'),                        # ms
+    'container/startup_latencies': (5000, 15000, '>'),             # ms
+    # GKE cluster + nodes
+    'cpu/limit_utilization': (80, 95, '>'),
+    'memory/limit_utilization': (85, 95, '>'),
+    'restart_count': (1, 5, '>'),                                  # restarts in the 1-minute window, summed over the cluster
+    'cpu/allocatable_utilization': (80, 95, '>'),
+    'memory/allocatable_utilization': (85, 95, '>'),
+    # Pub/Sub
+    'num_undelivered_messages': (1000, 10000, '>'),                # same line as AWS SQS visible messages
+    'oldest_unacked_message_age': (300, 900, '>'),                 # seconds; same line as AWS ApproximateAgeOfOldestMessage
+    # Cloud Load Balancing
+    'total_latencies': (1000, 5000, '>'),                          # ms
+    'backend_latencies': (1000, 5000, '>'),                        # ms
+    # Memorystore for Redis
+    'stats/memory/usage_ratio': (80, 90, '>'),
+    'stats/cpu_utilization': (70, 90, '>'),                        # % of one core
+    # Cloud Spanner
+    'instance/cpu/utilization': (65, 90, '>'),                     # Google's own recommended 65% ceiling for a regional instance
+    'api/request_latencies': (1, 5, '>'),                          # seconds
+    # Cloud NAT
+    'nat_allocation_failed': (1, 10, '>'),
+    'dropped_sent_packets_count': (100, 1000, '>'),
 }
 
 # PLACEHOLDER thresholds (2026-09-20 alerts audit)
@@ -456,6 +500,7 @@ STATIC_ONLY_METRIC_NAMES = frozenset({
     "disk/utilization", "memory/utilization", "memory/utilizations",
     "memory/limit_utilization", "memory/allocatable_utilization", "stats/memory/usage_ratio",
     "nat_allocation_failed", "port_usage",
+    "container/memory/utilizations",            # Cloud Run memory (renamed from memory/utilizations, kept above)
 })
 
 

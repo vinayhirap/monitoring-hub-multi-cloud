@@ -137,12 +137,15 @@ def _resolve_gcs_bucket(project_id, labels, resource_id_map, numeric_id_map):
 
 
 def _resolve_cloudsql_instance(project_id, labels, resource_id_map, numeric_id_map):
-    # Cloud SQL's cloudsql_database type: database_id IS the Cloud SQL
-    # instance name directly (confirmed against Google's monitored-
-    # resource-type reference -- not a "project:instance" composite).
-    instance_name = labels.get("database_id")
-    if not instance_name:
+    # Cloud SQL's cloudsql_database type: database_id is "project_id:instance_id"
+    # (Google's monitored-resource reference), while discovery.py stores
+    # projects/{project}/instances/{instance}. The earlier version compared the
+    # whole composite and so could never match a real series; the project
+    # prefix is stripped here (a bare instance name is still accepted).
+    database_id = labels.get("database_id")
+    if not database_id:
         return None
+    instance_name = database_id.split(":")[-1]
     return resource_id_map.get(f"projects/{project_id}/instances/{instance_name}")
 
 
@@ -340,8 +343,8 @@ def collect_account_metrics(account: dict, categories=None, only_metric_names=No
         cur.close(); conn.close()
 
     for row in enabled:
-        metric_type = f"{row['namespace']}/{row['metric_name']}"
         service = row["service"]
+        metric_type = metric_type_for(service, row["namespace"], row["metric_name"])
         result["metric_types_queried"] += 1
 
         if row["metric_name"] in _REMOVED_METRICS.get(service, set()):
@@ -408,6 +411,7 @@ def collect_account_metrics(account: dict, categories=None, only_metric_names=No
         history_rows = []
         unmatched = 0
         series_returned = 0
+        scale = _scale_for(service, row["metric_name"])
         try:
             for ts in time_series:
                 series_returned += 1
@@ -428,6 +432,7 @@ def collect_account_metrics(account: dict, categories=None, only_metric_names=No
                     value = _point_value(point)
                     if value is None:
                         continue
+                    value *= scale
                     # proto-plus exposes Timestamp fields as native
                     # datetime.datetime objects on read -- NOT tested
                     # against a live response here, verify on the server.
@@ -436,7 +441,7 @@ def collect_account_metrics(account: dict, categories=None, only_metric_names=No
                     )
                 latest_value = _point_value(ts.points[0])
                 if latest_value is not None:
-                    metrics_rows.append((resource_db_id, row["metric_name"], latest_value))
+                    metrics_rows.append((resource_db_id, row["metric_name"], latest_value * scale))
         except Exception as e:
             _record_usage(series_returned)
             result["errors"].append(f"{metric_type}: error parsing results: {e}")
@@ -484,12 +489,61 @@ _GROUP_BY = {
     "redis_instance":          ["resource.labels.region", "resource.labels.instance_id"],
     "bigquery_project":        ["resource.labels.dataset_id"],
     "spanner_instance":        ["resource.labels.instance_id"],
-    "firestore_database":      ["resource.labels.database"],
+    "firestore_database":      ["resource.labels.database_id"],
     "nat_gateway":             ["resource.labels.region", "resource.labels.router_id",
                                 "resource.labels.gateway_name"],
 }
 
 _DESCRIPTOR_CACHE = {}   # metric_type -> (kind, value_type) names, or None
+
+# metric type = catalogue namespace + "/" + metric_name, except where a service's metrics span several Cloud Monitoring
+# families. Cloud Storage's API and network metrics are storage.googleapis.com/api/... and .../network/..., NOT under
+# the catalogue namespace storage.googleapis.com/storage (which would give .../storage/api/request_count -- no such type).
+_METRIC_TYPE_OVERRIDES = {
+    ("gcs_bucket", "api/request_count"):         "storage.googleapis.com/api/request_count",
+    ("gcs_bucket", "network/sent_bytes_count"):  "storage.googleapis.com/network/sent_bytes_count",
+}
+
+
+def metric_type_for(service, namespace, metric_name):
+    """The Cloud Monitoring metric type queried for a catalogue row."""
+    return _METRIC_TYPE_OVERRIDES.get((service, metric_name)) or f"{namespace}/{metric_name}"
+
+# Cloud Monitoring reports utilization / ratio metrics as a 0-1 FRACTION (unit "1" or "10^2.%"), but the catalogue's
+# "Percent" unit -- what thresholds, the UI formatter and AWS/Azure parity all assume -- is 0-100. Every curated GCP
+# metric declared "Percent" is such a fraction, so it is multiplied by 100 here, once, before it is stored.
+_PERCENT_SCALE = 100.0
+
+# DELTA metrics reported in CPU-seconds (unit s{CPU}) are only meaningful as a per-second RATE (= cores busy).
+_RATE_METRIC_TYPES = frozenset({"redis.googleapis.com/stats/cpu_utilization"})
+
+
+def _unit_for(service, metric_name):
+    try:
+        from app.providers.gcp.metric_catalog_data import CURATED
+        entry = CURATED.get(service)
+        if entry:
+            for m in entry[3]:
+                if m[0] == metric_name:
+                    return m[1]
+    except Exception:
+        pass
+    return None
+
+
+# Metrics whose API unit differs from the catalogue unit by a constant factor (checked against the metric reference).
+_VALUE_SCALE = {
+    ("cloudfunctions_function", "execution_times"): 1e-6,   # API: nanoseconds -> catalogue: MilliSeconds
+}
+
+
+def _scale_for(service, metric_name):
+    """Multiplier applied to every stored value of this metric: an explicit unit conversion from _VALUE_SCALE,
+    else 100 for catalogue "Percent" (0-1 fraction -> 0-100), else 1."""
+    explicit = _VALUE_SCALE.get((service, metric_name))
+    if explicit is not None:
+        return explicit
+    return _PERCENT_SCALE if _unit_for(service, metric_name) == "Percent" else 1.0
 
 
 def _statistic_for(service, metric_name):
@@ -518,10 +572,13 @@ def _descriptor(client, project_name, metric_type):
     return _DESCRIPTOR_CACHE[metric_type]
 
 
-def _choose_aligner(kind, value_type, statistic):
-    """(aligner, reducer) enum-member names, or None for no aggregation."""
+def _choose_aligner(kind, value_type, statistic, rate=False):
+    """(aligner, reducer) enum-member names, or None for no aggregation. rate=True: per-second rate of a
+    DELTA / CUMULATIVE metric (CPU-seconds -> cores busy)."""
     if value_type == "STRING":
         return None
+    if rate and kind in ("DELTA", "CUMULATIVE") and value_type in ("DOUBLE", "INT64"):
+        return ("ALIGN_RATE", "REDUCE_MEAN")
     if value_type == "DISTRIBUTION":
         return ("ALIGN_DELTA", "REDUCE_MEAN") if kind == "CUMULATIVE" else ("ALIGN_MEAN", "REDUCE_MEAN")
     if value_type == "BOOL":
@@ -542,7 +599,7 @@ def _aggregation_for(monitoring_v3, client, project_name, metric_type, service, 
         desc = _descriptor(client, project_name, metric_type)
         if desc is None:
             return None
-        choice = _choose_aligner(desc[0], desc[1], statistic)
+        choice = _choose_aligner(desc[0], desc[1], statistic, rate=metric_type in _RATE_METRIC_TYPES)
         if choice is None:
             return None
         Aggregation = monitoring_v3.Aggregation
