@@ -37,3 +37,17 @@ Then: `journalctl -u monitoring-hub --since "20 min ago" | grep -i -E "azure|mul
 - Azure `Network In/Out Total` has no anomaly floor (the floor table is a pinned agreement); idle VMs may be noisy.
 - Front Door / CDN profiles use the per-resource ARM metrics API (global resources have no regional endpoint).
 - Azure cost and CSPM have not been verified against a live subscription.
+
+## Before you onboard: stack check
+
+Run once per server (dev or prod). It makes no call to Azure or Google and writes nothing:
+
+```bash
+cd /opt/monitoring-hub/app
+/opt/monitoring-hub/venv/bin/python3 scripts/cloud_stack_check.py
+```
+
+It checks that the Azure/GCP SDKs import, that the credential-encryption key works (and is backed up), that the
+database has every column and the `azure`/`gcp` enum values, that all migrations are applied, that the metric catalogue
+is seeded, that the built frontend and API contain the onboarding calls, and, once an account exists, that its stored
+secret decrypts and that every enabled metric has a threshold row. Fix every FAIL before onboarding.

@@ -104,3 +104,17 @@ is why discovery has a 300 s floor.
 - **Cost and CSPM** (two GCP checks) have not been verified against a live project.
 - **Firestore** and **Cloud SQL** resource labels (`database_id`) come from Google's resource reference; the script's
   step 5 confirms them live.
+
+## Before you onboard: stack check
+
+Run once per server (dev or prod). It makes no call to Azure or Google and writes nothing:
+
+```bash
+cd /opt/monitoring-hub/app
+/opt/monitoring-hub/venv/bin/python3 scripts/cloud_stack_check.py
+```
+
+It checks that the Azure/GCP SDKs import, that the credential-encryption key works (and is backed up), that the
+database has every column and the `azure`/`gcp` enum values, that all migrations are applied, that the metric catalogue
+is seeded, that the built frontend and API contain the onboarding calls, and, once an account exists, that its stored
+secret decrypts and that every enabled metric has a threshold row. Fix every FAIL before onboarding.
