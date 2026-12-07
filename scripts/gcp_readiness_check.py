@@ -137,7 +137,8 @@ def _run(cur, accounts):
         for m in ms:
             types.setdefault(metric_type_for(svc, ns, m[0]), []).append(svc)
     shared = {t: v for t, v in types.items() if len(v) > 1}
-    (ok if set(shared.values()) <= {("compute_instance", "gce_persistent_disk")} or not shared else fail)(
+    allowed_shared = {("compute_instance", "gce_persistent_disk")}
+    (ok if not shared or {tuple(v) for v in shared.values()} <= allowed_shared else fail)(
         f"metric types shared by two services: {sorted(shared) or 'none'}"
         + (" (gce_persistent_disk is unresolved and never queried)" if shared else ""))
 

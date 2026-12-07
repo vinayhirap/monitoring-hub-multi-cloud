@@ -261,3 +261,36 @@ def test_runbook_exists_and_documents_the_essentials():
                    "gcloud services enable", "gcp_readiness_check.py", "GCP_DISCOVERY_INTERVAL_SECONDS",
                    "Known limits"):
         assert needle in doc, needle
+
+
+# ── the no-account path of the script, end to end (this is the only part dev can run) ───────────────────────────
+
+class _ScriptCur:
+    """Cursor for the offline path: no active GCP account, metric_catalog equal to the code."""
+    def __init__(self, rows):
+        self.rows, self._out = rows, []
+
+    def execute(self, sql, params=None):
+        n = " ".join(sql.split())
+        self._out = self.rows if "FROM metric_catalog" in n else []
+
+    def fetchall(self):
+        return self._out
+
+
+def test_offline_path_runs_to_completion_and_exits_zero_when_db_matches_code(capsys):
+    sc = _script()
+    rc = sc._run(_ScriptCur(_full_db_rows()), [])
+    out = capsys.readouterr().out
+    assert rc == 0 and "CATALOGUE OK" in out and "FAIL" not in out
+    # the shared-type line (gce_persistent_disk repeats compute_instance's disk metrics) must be OK, not a crash or FAIL
+    assert "metric types shared by two services" in out
+
+
+def test_offline_path_exits_one_on_a_stale_curated_row(capsys):
+    sc = _script()
+    sc.FAILS = 0
+    rows = _full_db_rows() + [{"service": "cloud_run_service", "namespace": "run.googleapis.com/container",
+                               "metric_name": "request_count", "category": "core"}]
+    assert sc._run(_ScriptCur(rows), []) == 1
+    assert "stale curated rows in DB" in capsys.readouterr().out
