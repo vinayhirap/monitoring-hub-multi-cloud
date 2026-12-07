@@ -101,6 +101,13 @@ def test_schema_check_passes_when_columns_and_enums_are_there(capsys):
     assert sc.FAILS == 0, capsys.readouterr().out
 
 
+def test_schema_check_accepts_upper_case_keys_as_mysql_8_returns_them(capsys):
+    sc = _script()
+    rows = [{k.upper(): v for k, v in r.items()} for r in _all_columns()]
+    sc.check_schema(_Cur([("information_schema.columns", rows)]))
+    assert sc.FAILS == 0, capsys.readouterr().out
+
+
 def test_schema_check_fails_on_missing_column_and_on_enum_without_gcp(capsys):
     sc = _script()
     rows = [r for r in _all_columns() if not (r["table_name"] == "resources" and r["column_name"] == "last_seen_at")]

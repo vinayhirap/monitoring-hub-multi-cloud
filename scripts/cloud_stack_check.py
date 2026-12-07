@@ -103,11 +103,16 @@ def check_credential_encryption():
 
 
 def _columns(cur):
-    cur.execute("SELECT table_name, column_name, column_type FROM information_schema.columns "
-                "WHERE table_schema = DATABASE()")
+    # MySQL 8 returns information_schema column names in UPPER case, so alias them and lower-case the keys anyway
+    cur.execute("SELECT table_name AS table_name, column_name AS column_name, column_type AS column_type "
+                "FROM information_schema.columns WHERE table_schema = DATABASE()")
     out = {}
     for r in cur.fetchall():
-        t, c, ty = (r["table_name"], r["column_name"], r["column_type"]) if isinstance(r, dict) else r
+        if isinstance(r, dict):
+            r = {str(k).lower(): v for k, v in r.items()}
+            t, c, ty = r["table_name"], r["column_name"], r["column_type"]
+        else:
+            t, c, ty = r
         out.setdefault(str(t).lower(), {})[str(c).lower()] = str(ty).lower()
     return out
 
