@@ -227,6 +227,11 @@ def _enabled_gcp_metrics(cur, account_id: int, categories=None, only_metric_name
     return rows
 
 
+# Rows not re-seen by discovery for this long are treated as deleted and no longer receive metrics (same rule and
+# window as AWS: collector/metrics/runner.py). Safe only because GCP discovery now recurs every 15 min.
+STALE_RESOURCE_HOURS = 48
+
+
 def _build_resource_maps(cur, account_id: int, services: set):
     """
     One-time-per-cycle-per-account lookup: for every service this account
@@ -243,7 +248,8 @@ def _build_resource_maps(cur, account_id: int, services: set):
         cur.execute("""
             SELECT id, resource_id, tags FROM resources
             WHERE aws_account_id = %s AND resource_type = %s
-        """, (account_id, service))
+              AND (last_seen_at IS NULL OR last_seen_at >= DATE_SUB(NOW(), INTERVAL %s HOUR))
+        """, (account_id, service, STALE_RESOURCE_HOURS))
         rows = cur.fetchall()
         resource_id_maps[service] = {r["resource_id"]: r["id"] for r in rows}
         if service == "compute_instance":

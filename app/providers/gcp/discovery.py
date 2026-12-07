@@ -33,6 +33,12 @@ from google.cloud import asset_v1
 
 logger = logging.getLogger(__name__)
 
+try:
+    from app.providers.gcp.metric_catalog_data import CURATED as _CURATED
+    _CURATED_SERVICE_KEYS = frozenset(_CURATED)
+except Exception:  # pragma: no cover - import guard only
+    _CURATED_SERVICE_KEYS = frozenset()
+
 SCOPES = ["https://www.googleapis.com/auth/cloud-platform.read-only"]
 
 
@@ -43,16 +49,12 @@ def _credentials(sa_key_json: str):
 
 def _upsert_resource(cursor, account_id, resource_type, resource_id, name, tags, region,
                       normalized_resource_type):
-    # last_seen_at is still recorded here (consistent schema, and ready
-    # for the day recurring GCP discovery exists), but
-    # live_resource_counts does NOT filter GCP rows by it today -- GCP
-    # discovery only runs at onboarding or on a manual "Settings ->
-    # resource sync" click (see app/api/admin/accounts.py), never on a
-    # recurring schedule the way AWS's 15-min discovery does. A GCP
-    # resource legitimately can go untouched for weeks between syncs;
-    # treating that gap as staleness would hide real, still-existing
-    # resources. See 042_resource_last_seen_tracking.sql for the full
-    # reasoning.
+    # last_seen_at = NOW() on every call. Recurring GCP discovery now exists
+    # (multicloud_scheduler._run_gcp_discovery, every 15 min by default), so the
+    # metrics collector skips rows not seen for 48 h (metrics_collector.
+    # STALE_RESOURCE_HOURS) -- the same rule AWS applies. That is only safe BECAUSE
+    # discovery recurs: without it a resource untouched for weeks between manual
+    # syncs would be treated as gone. See 042_resource_last_seen_tracking.sql.
     cursor.execute("""
         INSERT INTO resources
             (aws_account_id, resource_type, resource_id, name, tags, region, normalized_resource_type, last_seen_at)
@@ -415,6 +417,13 @@ def _discover_persistent_disks(creds, project_id, account_id, cursor) -> int:
     return count
 
 
+def detected_service_keys(counts: dict) -> set:
+    """Service keys with at least one resource, from discover_account_resources()'s counts. The bookkeeping key
+    `extended_via_asset_inventory` is a TOTAL, not a service -- it used to leak into this set (and from there into
+    enable_metrics_for_services) at onboarding and in every discovery cycle."""
+    return {k for k, v in (counts or {}).items() if v and k != "extended_via_asset_inventory"}
+
+
 def discover_account_resources(account: dict, sa_key_json: str) -> dict:
     """Run discovery for a single GCP account. Returns a per-type count."""
     creds = _credentials(sa_key_json)
@@ -504,11 +513,47 @@ def _load_gcp_namespace_maps(cursor) -> tuple[dict, dict]:
     return exact_map, domain_map
 
 
+# Cloud Asset Inventory asset type -> curated service key, for the 16 services that have a dedicated discoverer.
+# metric_catalog namespaces are METRIC families (cloudsql.googleapis.com/database, router.googleapis.com/nat, ...)
+# and do not equal asset types (sqladmin.googleapis.com/Instance, compute.googleapis.com/Router), so matching on
+# namespaces alone gave: Cloud SQL never detected; compute.googleapis.com/Instance and storage.googleapis.com/Bucket
+# matched by namespace coincidence; run.googleapis.com/Revision, bigquery Table/Model/Routine etc. wrongly counted as
+# the parent service via the "single service on this domain" fallback. Types listed here are authoritative.
+_CURATED_ASSET_TYPES = {
+    "compute.googleapis.com/instance": "compute_instance",
+    "compute.googleapis.com/disk": "gce_persistent_disk",
+    "storage.googleapis.com/bucket": "gcs_bucket",
+    "sqladmin.googleapis.com/instance": "cloudsql_instance",
+    "run.googleapis.com/service": "cloud_run_service",
+    "container.googleapis.com/cluster": "gke_cluster",
+    "container.googleapis.com/nodepool": "gke_node",
+    "cloudfunctions.googleapis.com/cloudfunction": "cloudfunctions_function",
+    "cloudfunctions.googleapis.com/function": "cloudfunctions_function",
+    "pubsub.googleapis.com/topic": "pubsub_topic",
+    "pubsub.googleapis.com/subscription": "pubsub_subscription",
+    "compute.googleapis.com/forwardingrule": "cloud_lb",
+    "compute.googleapis.com/globalforwardingrule": "cloud_lb",
+    "redis.googleapis.com/instance": "redis_instance",
+    "bigquery.googleapis.com/dataset": "bigquery_project",
+    "spanner.googleapis.com/instance": "spanner_instance",
+    "firestore.googleapis.com/database": "firestore_database",
+}
+# Service domains owned by a curated service. An asset type on one of these that is not listed above (Revision,
+# Table, Snapshot, Firewall, Network, Router ...) is NOT a monitorable instance of that service -- skipped, never
+# guessed through the domain fallback.
+_CURATED_ASSET_DOMAINS = {t.split("/", 1)[0] for t in _CURATED_ASSET_TYPES} | {"router.googleapis.com"}
+
+
 def _match_asset_type(asset_type: str, exact_map: dict, domain_map: dict):
     at = (asset_type or "").lower()
+    if at in _CURATED_ASSET_TYPES:
+        return _CURATED_ASSET_TYPES[at]
+    domain = at.split("/", 1)[0]
+    if domain in _CURATED_ASSET_DOMAINS:
+        return None
+    # Directory (non-curated) services only: exact namespace, else the domain if exactly one service owns it.
     if at in exact_map:
         return exact_map[at]
-    domain = at.split("/", 1)[0]
     return domain_map.get(domain)
 
 
@@ -573,6 +618,12 @@ def discover_extended_via_asset_inventory(creds, project_id, account_id, cursor)
     Returns {"matched": int, "unrecognized_types": sorted list capped at 20}.
     """
     matches, unrecognized = _scan_asset_inventory(creds, project_id, cursor)
+
+    # The 16 curated services have dedicated discoverers that already wrote their rows (with their own resource_id
+    # format). Writing the Asset Inventory copy as well created a SECOND row per resource under another id
+    # ("//compute.googleapis.com/projects/..." vs "projects/.../instances/..."): counted twice in the UI, never
+    # matched by the collector. This sweep therefore only files directory (non-curated) services.
+    matches = [m for m in matches if m["service_key"] not in _CURATED_SERVICE_KEYS]
 
     matched_service_keys = set()
     for m in matches:

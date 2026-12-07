@@ -123,7 +123,7 @@ class GCPProvider(CloudProvider):
     def discover_resources(self) -> None:
         from app.db import get_connection
         from app.credentials import load_credential
-        from app.providers.gcp.discovery import discover_account_resources
+        from app.providers.gcp.discovery import discover_account_resources, detected_service_keys
 
         conn = get_connection()
         cursor = conn.cursor(dictionary=True)
@@ -147,7 +147,7 @@ class GCPProvider(CloudProvider):
                 counts = discover_account_resources(account, sa_key_json)
 
                 from app.api.metric_catalog import enable_metrics_for_services
-                detected = {k for k, v in counts.items() if v}
+                detected = detected_service_keys(counts)
                 result = enable_metrics_for_services(account["id"], detected, provider="gcp", source="discovered")
                 if result["added"]:
                     import logging

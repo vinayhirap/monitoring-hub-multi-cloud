@@ -653,7 +653,7 @@ def add_account(payload: dict = Body(...), current_user: dict = Depends(require_
 
         elif provider_name == "gcp":
             from app.api.metric_catalog import enable_metrics_for_services
-            from app.providers.gcp.discovery import discover_account_resources
+            from app.providers.gcp.discovery import discover_account_resources, detected_service_keys
 
             detected = set()
             try:
@@ -664,7 +664,7 @@ def add_account(payload: dict = Body(...), current_user: dict = Depends(require_
                 }
                 sa_key_json = (payload.get("service_account_key") or "").strip()
                 counts = discover_account_resources(account_for_discovery, sa_key_json)
-                detected = {k for k, v in counts.items() if v}
+                detected = detected_service_keys(counts)
             except Exception as e:
                 logger.warning(f"GCP onboarding auto-detection failed, falling back to template: {e}")
 

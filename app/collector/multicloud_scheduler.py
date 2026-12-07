@@ -104,6 +104,20 @@ def _azure_discovery_interval() -> int:
 
 AZURE_DISCOVERY_INTERVAL_SECONDS = _azure_discovery_interval()
 
+# Recurring GCP resource discovery. GCP discovery used to run only at onboarding / a manual sync, so resources created
+# later were never monitored and deleted ones were queried forever. The list calls (Compute, Storage, SQL Admin, Cloud
+# Asset ...) are not billed like ListTimeSeries; every 15 min matches AWS. The metrics collector skips rows not seen for
+# 48 h, which is only safe because of this loop. Override with GCP_DISCOVERY_INTERVAL_SECONDS (floor 300 s: Cloud Asset
+# Inventory ListAssets and the per-service list APIs have per-minute project quotas).
+def _gcp_discovery_interval() -> int:
+    try:
+        return max(300, int(os.getenv("GCP_DISCOVERY_INTERVAL_SECONDS", "900")))
+    except ValueError:
+        return 900
+
+
+GCP_DISCOVERY_INTERVAL_SECONDS = _gcp_discovery_interval()
+
 # ── GCP intervals (seconds) -- cost-driven, mirrors AWS's own tiering ──
 GCP_CRITICAL_INTERVAL_SECONDS = 120           #  2 min (matches AWS critical)
 GCP_STANDARD_INTERVAL_SECONDS = 300           #  5 min (unchanged core cadence)
@@ -177,6 +191,23 @@ def _run_azure_discovery():
         logger.error(f"[multicloud:azure:discovery] cycle crashed: {e}")
 
 
+def _run_gcp_discovery():
+    """One discovery cycle for every active GCP account, then the same environment re-classification AWS and Azure
+    run after theirs. Never raises."""
+    try:
+        from app.providers.registry import get_provider
+        import app.providers  # noqa: F401  (registers the providers)
+        get_provider("gcp").discover_resources()
+        try:
+            from app.collector.env_sync import sync_after_discovery
+            sync_after_discovery()
+        except Exception as e:
+            logger.warning(f"[multicloud:gcp:discovery] env sync failed (non-fatal): {e}")
+        logger.info("[multicloud:gcp:discovery] cycle complete")
+    except Exception as e:
+        logger.error(f"[multicloud:gcp:discovery] cycle crashed: {e}")
+
+
 def _run_gcp_pass(tier_label, only_metric_names, categories, window_seconds=600):
     from app.providers.gcp.metrics_collector import collect_all_gcp_accounts
     try:
@@ -239,14 +270,15 @@ def run_loop(
         f"low={azure_low_interval}s extended={azure_extended_interval}s "
         f"slow_extended={azure_slow_extended_interval}s; "
         f"gcp critical={gcp_critical_interval}s standard={gcp_standard_interval}s "
-        f"low={gcp_low_interval}s extended={gcp_extended_interval}s)"
+        f"low={gcp_low_interval}s extended={gcp_extended_interval}s; "
+        f"discovery azure={AZURE_DISCOVERY_INTERVAL_SECONDS}s gcp={GCP_DISCOVERY_INTERVAL_SECONDS}s)"
     )
 
     last = {
         "gcp_critical": 0.0, "azure_standard": 0.0, "azure_low": 0.0,
         "azure_extended": 0.0, "azure_slow_extended": 0.0,
         "gcp_standard": 0.0, "gcp_low": 0.0, "gcp_extended": 0.0,
-        "azure_discovery": 0.0,
+        "azure_discovery": 0.0, "gcp_discovery": 0.0,
     }
 
     while not _stop_event.is_set():
@@ -261,6 +293,9 @@ def run_loop(
         if now - last["azure_discovery"] >= AZURE_DISCOVERY_INTERVAL_SECONDS:
             _run_azure_discovery()
             last["azure_discovery"] = now
+        if now - last["gcp_discovery"] >= GCP_DISCOVERY_INTERVAL_SECONDS:
+            _run_gcp_discovery()
+            last["gcp_discovery"] = now
 
         # Azure critical runs every tick (Azure's tick rate = the fastest
         # configured interval across both clouds). GCP critical is gated
