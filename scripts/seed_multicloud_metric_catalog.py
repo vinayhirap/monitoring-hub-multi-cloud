@@ -19,7 +19,9 @@ from app.db import get_connection
 from app.providers.azure.metric_catalog_data import (
     CURATED as AZURE_CURATED, DIRECTORY as AZURE_DIRECTORY, directory_service_key as azure_directory_service_key,
 )
-from app.providers.gcp.metric_catalog_data import CURATED as GCP_CURATED, DIRECTORY as GCP_DIRECTORY
+from app.providers.gcp.metric_catalog_data import (
+    CURATED as GCP_CURATED, DIRECTORY as GCP_DIRECTORY, directory_service_key as gcp_directory_service_key,
+)
 
 # SECURITY: see scripts/seed_metric_catalog.py's matching comment --
 # this had the identical hardcoded password="root123" fallback and is
@@ -119,7 +121,8 @@ def main():
     """)
     az_curated, az_dir = seed_provider(cur, "azure", AZURE_CURATED, AZURE_DIRECTORY,
                                        directory_key_fn=azure_directory_service_key)
-    gcp_curated, gcp_dir = seed_provider(cur, "gcp", GCP_CURATED, GCP_DIRECTORY)
+    gcp_curated, gcp_dir = seed_provider(cur, "gcp", GCP_CURATED, GCP_DIRECTORY,
+                                       directory_key_fn=gcp_directory_service_key)
 
     for label, prov, curated in (("Azure", "azure", AZURE_CURATED), ("GCP", "gcp", GCP_CURATED)):
         removed, kept = prune_stale_curated(cur, prov, curated)

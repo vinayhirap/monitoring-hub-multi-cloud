@@ -40,6 +40,96 @@ class GCPProvider(CloudProvider):
             "project_state": str(project.state),
         }
 
+    # APIs the collector and discovery cannot work without, as (service name, why). The per-service APIs (sqladmin,
+    # run, pubsub ...) are only needed when the project actually uses that service, so they are not required here.
+    REQUIRED_APIS = (
+        ("monitoring.googleapis.com", "Cloud Monitoring API: every metric read (ListTimeSeries / metricDescriptors)"),
+        ("cloudresourcemanager.googleapis.com", "Cloud Resource Manager API: project validation at onboarding"),
+        ("compute.googleapis.com", "Compute Engine API: VM / disk / load balancer / NAT discovery"),
+        ("cloudasset.googleapis.com", "Cloud Asset API: detection of services without a dedicated discoverer"),
+    )
+
+    def preflight(self, account: dict) -> list:
+        """Non-fatal readiness checks run by Test Connection AFTER validate_credentials() passed. Returns a list of
+        human-readable warnings (empty = all good). validate_credentials only proves the key can read the project;
+        a project can pass that and still collect nothing, so check what makes that happen: the metric catalogue is
+        not seeded, a required API is not enabled, or the service account lacks Monitoring Viewer / Cloud Asset
+        Viewer. Each check is independent and never raises."""
+        warnings = []
+        project_id = (account.get("project_id") or "").strip()
+
+        try:
+            from app.db import get_connection
+            conn = get_connection(); cur = conn.cursor()
+            try:
+                cur.execute("SELECT COUNT(*) FROM metric_catalog WHERE provider = 'gcp' AND category IN ('core','extended')")
+                have = cur.fetchone()[0]
+                from app.providers.gcp.metric_catalog_data import CURATED
+                want = sum(len(v[3]) for v in CURATED.values())
+                if not have:
+                    warnings.append("The GCP metric catalog is empty: run 'python scripts/seed_multicloud_metric_catalog.py' "
+                                    "on this server, otherwise no GCP metrics will be enabled for this account.")
+                elif have < want:
+                    warnings.append(f"The GCP metric catalog has {have} of {want} curated metrics: re-run "
+                                    "'python scripts/seed_multicloud_metric_catalog.py' (it is not run by setup.sh / update.sh).")
+            finally:
+                cur.close(); conn.close()
+        except Exception as e:
+            warnings.append(f"Could not check the GCP metric catalog: {e}")
+
+        try:
+            import json
+            from google.oauth2 import service_account as gcp_service_account
+            from app.credentials import load_credential
+
+            sa_key_json = account.get("service_account_key") or load_credential(account.get("id"))
+            creds = gcp_service_account.Credentials.from_service_account_info(
+                json.loads(sa_key_json), scopes=["https://www.googleapis.com/auth/cloud-platform.read-only"]
+            )
+        except Exception as e:
+            warnings.append(f"Preflight could not run: {e}")
+            return warnings
+
+        # 1. Required APIs enabled (Service Usage API; needs serviceusage.services.get, part of roles/viewer).
+        try:
+            from googleapiclient.discovery import build as gapi_build
+            su = gapi_build("serviceusage", "v1", credentials=creds, cache_discovery=False)
+            names = [f"projects/{project_id}/services/{api}" for api, _why in self.REQUIRED_APIS]
+            resp = su.services().batchGet(parent=f"projects/{project_id}", names=names).execute()
+            state = {s_.get("config", {}).get("name"): s_.get("state") for s_ in resp.get("services", [])}
+            for api, why in self.REQUIRED_APIS:
+                if state.get(api) != "ENABLED":
+                    warnings.append(f"{api} is not enabled on project {project_id} ({why}). "
+                                    f"Enable it: gcloud services enable {api} --project {project_id}")
+        except Exception as e:
+            warnings.append("Could not verify which APIs are enabled (the service account needs Viewer / "
+                            f"Service Usage Viewer on the project). Detail: {e}")
+
+        # 2. Monitoring Viewer: can the key list metric descriptors?
+        try:
+            from google.cloud import monitoring_v3
+            mclient = monitoring_v3.MetricServiceClient(credentials=creds)
+            next(iter(mclient.list_metric_descriptors(request={
+                "name": f"projects/{project_id}",
+                "filter": 'metric.type = starts_with("compute.googleapis.com/instance/cpu")',
+                "page_size": 1,
+            })), None)
+        except Exception as e:
+            warnings.append("Metric descriptors could not be read; grant the service account 'Monitoring Viewer' "
+                            f"(roles/monitoring.viewer) on the project. Detail: {e}")
+
+        # 3. Cloud Asset Viewer: can the key list assets?
+        try:
+            from google.cloud import asset_v1
+            aclient = asset_v1.AssetServiceClient(credentials=creds)
+            next(iter(aclient.list_assets(request=asset_v1.ListAssetsRequest(
+                parent=f"projects/{project_id}", content_type=asset_v1.ContentType.RESOURCE, page_size=1))), None)
+        except Exception as e:
+            warnings.append("Cloud Asset Inventory could not be read, so services without a dedicated discoverer will not "
+                            "be detected; grant 'Cloud Asset Viewer' (roles/cloudasset.viewer). "
+                            f"Detail: {e}")
+        return warnings
+
     def get_console_url(self, account: dict, resource_id: str, region: str,
                          service: str | None = None,
                          resource_name: str | None = None,

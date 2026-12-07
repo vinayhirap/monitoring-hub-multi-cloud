@@ -1053,6 +1053,12 @@ def test_gcp_credentials(payload: dict = Body(...), current_user: dict = Depends
         logger.warning(f"test-gcp-credentials service detection skipped: {e}")
 
     result["detected_services"] = detected_services
+    try:
+        result["warnings"] = get_provider("gcp").preflight({
+            "project_id": project_id, "service_account_key": service_account_key,
+        })
+    except Exception as e:
+        result["warnings"] = [f"Preflight could not run: {e}"]
     return result
 
 

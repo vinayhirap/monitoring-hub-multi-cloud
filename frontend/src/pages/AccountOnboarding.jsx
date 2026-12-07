@@ -343,9 +343,11 @@ export default function AccountOnboarding() {
         setDetectedServices(r.detected_services || []);
         setTestMsg(
           r.detected_services && r.detected_services.length
-            ? `Verified — project "${r.project_display_name || form.project_id}", ${r.detected_services.length} service type(s) detected`
+            ? `Verified — project "${r.project_display_name || form.project_id}", ${r.detected_services.length} service type(s) detected` +
+              (r.warnings && r.warnings.length ? ` — Warning: ${r.warnings.join(" | ")}` : "")
             : `Verified — project "${r.project_display_name || form.project_id}" (no extra service types detected yet; ` +
               `defaults will be applied instead)`
+            + (r.warnings && r.warnings.length ? ` — Warning: ${r.warnings.join(" | ")}` : "")
         );
       }
     } catch (err) {

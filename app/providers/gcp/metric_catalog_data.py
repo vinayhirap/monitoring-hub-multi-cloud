@@ -214,3 +214,10 @@ DIRECTORY = [
     ("Cloud Bigtable",         "bigtable.googleapis.com"),
     ("Cloud Monitoring uptime checks", "monitoring.googleapis.com/uptime_check"),
 ]
+
+
+def directory_service_key(namespace: str) -> str:
+    """Service key of a directory (non-curated) GCP namespace, e.g. "dns.googleapis.com/..." -> "dns" and
+    "kubernetes.io/..." -> "kubernetes". Single definition shared by the seed script, discovery's namespace maps and
+    scripts/gcp_readiness_check.py (it used to be an inline expression in the seed script only)."""
+    return namespace.split(".")[0].split("/")[-1].lower().replace(" ", "-")
