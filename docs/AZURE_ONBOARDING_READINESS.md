@@ -38,6 +38,23 @@ Then: `journalctl -u monitoring-hub --since "20 min ago" | grep -i -E "azure|mul
 - Front Door / CDN profiles use the per-resource ARM metrics API (global resources have no regional endpoint).
 - Azure cost and CSPM have not been verified against a live subscription.
 
+## Cost setup (Azure), do once per subscription
+
+Optional, but it is what fills the Azure side of the Cloud Cost page. Reading costs is free.
+
+1. Give the CloudOps service principal the Cost Management Reader role (replace the ids):
+```
+az role assignment create --assignee APP_CLIENT_ID --role "Cost Management Reader" --scope /subscriptions/SUBSCRIPTION_ID
+```
+2. On prod make sure `/opt/monitoring-hub/app/.env` has `ACTUAL_COST_ENABLED=1`, then restart:
+```
+sudo systemctl restart monitoring-hub
+```
+3. Check: `python3 scripts/cloud_stack_check.py` section [8] shows the account's status after the first refresh (open the
+   Cloud Cost page as an administrator and refresh). `permission_missing` means step 1. A subscription billed in a
+   local currency without USD columns is refused with a message. 0 rows with status ok next to a non-zero "Not shown"
+   total means Microsoft's meter name differs: set `AZURE_CLOUDOPS_METER_REGEX` to the meter shown there.
+
 ## Before you onboard: stack check
 
 Run once per server (dev or prod). It makes no call to Azure or Google and writes nothing:

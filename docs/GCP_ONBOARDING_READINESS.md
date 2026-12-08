@@ -105,6 +105,32 @@ is why discovery has a 300 s floor.
 - **Firestore** and **Cloud SQL** resource labels (`database_id`) come from Google's resource reference; the script's
   step 5 confirms them live.
 
+## Cost setup (GCP), do once per billing account
+
+Optional, but it is what fills the GCP side of the Cloud Cost page. Billing export is not retroactive, so switch it on
+as early as possible.
+
+1. Console > Billing > Billing export > BigQuery export > **Standard usage cost** > Edit settings: pick a project and
+   a dataset (for example `billing_export`), Save. The table is created by Google within a few hours and is named
+   `PROJECT.billing_export.gcp_billing_export_v1_XXXXXX_XXXXXX_XXXXXX`.
+2. Let the CloudOps service account run queries and read that dataset (replace the names):
+```
+gcloud projects add-iam-policy-binding PROJECT_ID --member "serviceAccount:$SA" --role roles/bigquery.jobUser
+bq add-iam-policy-binding --member "serviceAccount:$SA" --role roles/bigquery.dataViewer EXPORT_PROJECT:billing_export
+```
+3. On prod, add to `/opt/monitoring-hub/app/.env` and restart:
+```
+ACTUAL_COST_ENABLED=1
+GCP_BILLING_EXPORT_TABLE=EXPORT_PROJECT.billing_export.gcp_billing_export_v1_XXXXXX_XXXXXX_XXXXXX
+```
+```
+sudo systemctl restart monitoring-hub
+```
+4. Check: `python3 scripts/cloud_stack_check.py` section [8] shows the table and, after the first refresh (open the
+   Cloud Cost page as an administrator and refresh), the account's status. `permission_missing` means step 2;
+   `not_configured` means step 3; 0 rows with status ok means the SKU pattern does not match, so set
+   `GCP_CLOUDOPS_SKU_REGEX` to the SKU shown in the page's "Not shown" breakdown.
+
 ## Before you onboard: stack check
 
 Run once per server (dev or prod). It makes no call to Azure or Google and writes nothing:

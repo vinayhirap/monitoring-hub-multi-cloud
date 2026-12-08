@@ -229,13 +229,54 @@ def check_frontend():
         fail(f"cannot import accounts router: {type(e).__name__}: {e}")
 
 
+def check_cost(cur):
+    print("[8] Cost readers (Cloud Cost page; optional, see docs/CLOUD_COST_AZURE_GCP.md)")
+    from app import cloud_cost as cc
+    cols = _columns(cur)
+    miss = [t for t in ("cloud_cost_actuals", "cloud_cost_fetch_log") if t not in cols]
+    (ok if not miss else fail)("cost tables exist (migration 126)" if not miss else f"missing tables {miss}: python3 migrate.py apply --all-pending")
+    if not cc.enabled():
+        print("  --    ACTUAL_COST_ENABLED is off: Azure/GCP billed cost is not collected (set it to 1 to turn it on)")
+        return
+    ok("ACTUAL_COST_ENABLED is on")
+    raw = os.getenv("GCP_BILLING_EXPORT_TABLE", "").strip()
+    if not raw:
+        warn("GCP_BILLING_EXPORT_TABLE is unset: the GCP cost panel will say 'not configured' (Azure is unaffected)")
+    elif not cc.gcp_export_table():
+        fail(f"GCP_BILLING_EXPORT_TABLE={raw!r} is not project.dataset.table")
+    else:
+        ok(f"GCP_BILLING_EXPORT_TABLE={cc.gcp_export_table()}")
+    import re
+    for name in ("AZURE_CLOUDOPS_METER_REGEX", "GCP_CLOUDOPS_SKU_REGEX"):
+        v = os.getenv(name, "").strip()
+        try:
+            re.compile(v)
+            ok(f"{name} " + ("is a valid pattern" if v else "unset (built-in default)"))
+        except re.error as e:
+            fail(f"{name} is not a valid regular expression: {e}")
+    try:
+        float(os.getenv("BQ_PRICE_PER_TIB", "6.25"))
+    except ValueError:
+        fail("BQ_PRICE_PER_TIB is not a number")
+    cur.execute("SELECT provider, account_name, status, rows_written, error, fetched_at FROM cloud_cost_fetch_log f "
+                "WHERE f.id = (SELECT MAX(id) FROM cloud_cost_fetch_log g WHERE g.provider = f.provider "
+                "AND g.aws_account_id = f.aws_account_id) ORDER BY provider, account_name")
+    rows = cur.fetchall()
+    if not rows:
+        print("  --    no cost refresh has run yet (the first one runs after an Azure/GCP account is onboarded)")
+    for r in rows:
+        r = {str(k).lower(): v for k, v in r.items()} if isinstance(r, dict) else dict(zip(
+            ["provider", "account_name", "status", "rows_written", "error", "fetched_at"], r))
+        tag = f"{r['provider']} {r['account_name']}: last refresh {r['status']} at {r['fetched_at']}"
+        if r["status"] == "ok":
+            (ok if r["rows_written"] else warn)(tag + f", {r['rows_written']} rows"
+                                                + ("" if r["rows_written"] else " (none: no CloudOps metric-call spend yet, or the meter/SKU regex does not match)"))
+        else:
+            warn(tag + f" -- {r['error'] or ''}")
+
+
 def check_env():
-    print("[8] Optional features (information only)")
-    cost = os.getenv("ACTUAL_COST_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
-    tbl = os.getenv("GCP_BILLING_EXPORT_TABLE", "").strip()
-    print(f"  --    ACTUAL_COST_ENABLED={'on' if cost else 'off'}; GCP_BILLING_EXPORT_TABLE={'set' if tbl else 'unset'}")
-    if cost and not tbl:
-        warn("billed cost is on but GCP_BILLING_EXPORT_TABLE is unset: the GCP cost panel will say 'not configured'")
+    print("[9] Discovery intervals (information only)")
     print(f"  --    GCP_DISCOVERY_INTERVAL_SECONDS={os.getenv('GCP_DISCOVERY_INTERVAL_SECONDS', 'default 900')}; "
           f"AZURE_DISCOVERY_INTERVAL_SECONDS={os.getenv('AZURE_DISCOVERY_INTERVAL_SECONDS', 'default 900')}")
 
@@ -254,6 +295,7 @@ def main():
             check_migrations(cur)
             check_catalogue(cur)
             check_accounts(cur)
+            check_cost(cur)
         finally:
             cur.close()
     finally:

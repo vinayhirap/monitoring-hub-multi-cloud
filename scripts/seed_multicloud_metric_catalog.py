@@ -106,6 +106,30 @@ def prune_stale_curated(cur, provider: str, curated: dict) -> tuple[int, list]:
     return removed, kept
 
 
+def prune_stale_directory(cur, provider: str, curated: dict, directory, key_fn) -> tuple[int, list]:
+    """Delete directory PLACEHOLDER rows (metric_name = '') whose (service, namespace) the code's directory list no
+    longer has -- e.g. an older version listed a full metric type as a namespace. Rows that hold a metric name
+    (discovered live, on demand) are never touched, and neither is a row an account has selected."""
+    curated_ns = {v[1] for v in curated.values()}
+    wanted = {(key_fn(ns), ns) for _n, ns in directory if ns not in curated_ns}
+    cur.execute("""
+        SELECT mc.id, mc.service, mc.namespace,
+               (SELECT COUNT(*) FROM account_metric_selections ams WHERE ams.metric_id = mc.id) AS n_sel
+        FROM metric_catalog mc
+        WHERE mc.provider = %s AND mc.category = 'directory' AND (mc.metric_name IS NULL OR mc.metric_name = '')
+    """, (provider,))
+    removed, kept = 0, []
+    for row_id, service, namespace, n_sel in cur.fetchall():
+        if (service, namespace) in wanted:
+            continue
+        if n_sel:
+            kept.append((service, namespace))
+            continue
+        cur.execute("DELETE FROM metric_catalog WHERE id = %s", (row_id,))
+        removed += 1
+    return removed, kept
+
+
 def main():
     conn = get_connection()
     cur = conn.cursor()
@@ -131,6 +155,15 @@ def main():
         for svc, name in kept:
             print(f"WARNING: {label} catalogue row ({svc}, {name!r}) is no longer in code but an account has selected it; "
                   "left in place -- deselect it in the account's metric settings, then re-run this script.")
+
+    for label, prov, curated, directory, key_fn in (
+            ("Azure", "azure", AZURE_CURATED, AZURE_DIRECTORY, azure_directory_service_key),
+            ("GCP", "gcp", GCP_CURATED, GCP_DIRECTORY, gcp_directory_service_key)):
+        removed, kept = prune_stale_directory(cur, prov, curated, directory, key_fn)
+        if removed:
+            print(f"{label}: removed {removed} stale directory namespace row(s) no longer in code")
+        for svc, ns in kept:
+            print(f"WARNING: {label} directory row ({svc}, {ns!r}) is no longer in code but an account has selected it; left in place.")
 
     conn.commit()
     cur.close()

@@ -213,3 +213,134 @@ def test_frontend_check_fails_when_the_build_lacks_the_gcp_call(capsys, monkeypa
     sc.check_frontend()
     out = capsys.readouterr().out
     assert "lacks the GCP onboarding call" in out and "lacks the GCP form field" in out
+
+
+# ── cost readers ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _cost_cols(with_tables=True):
+    rows = [{"TABLE_NAME": "cloud_cost_actuals", "COLUMN_NAME": "provider", "COLUMN_TYPE": "varchar(10)"},
+            {"TABLE_NAME": "cloud_cost_fetch_log", "COLUMN_NAME": "provider", "COLUMN_TYPE": "varchar(10)"}] if with_tables else []
+    return ("information_schema.columns", rows)
+
+
+@pytest.fixture
+def _cost_env(monkeypatch):
+    for k in ("ACTUAL_COST_ENABLED", "GCP_BILLING_EXPORT_TABLE", "AZURE_CLOUDOPS_METER_REGEX", "GCP_CLOUDOPS_SKU_REGEX", "BQ_PRICE_PER_TIB"):
+        monkeypatch.delenv(k, raising=False)
+    return monkeypatch
+
+
+def test_cost_check_fails_when_the_migration_126_tables_are_missing(capsys, _cost_env):
+    sc = _script()
+    sc.check_cost(_Cur([_cost_cols(False)]))
+    assert sc.FAILS == 1 and "migrate.py apply" in capsys.readouterr().out
+
+
+def test_cost_check_is_quiet_when_cost_is_off(capsys, _cost_env):
+    sc = _script()
+    sc.check_cost(_Cur([_cost_cols()]))
+    assert sc.FAILS == 0 and "ACTUAL_COST_ENABLED is off" in capsys.readouterr().out
+
+
+def test_cost_check_warns_on_unset_table_and_fails_on_a_malformed_one(capsys, _cost_env):
+    _cost_env.setenv("ACTUAL_COST_ENABLED", "1")
+    sc = _script()
+    sc.check_cost(_Cur([_cost_cols()]))
+    assert sc.FAILS == 0 and "GCP_BILLING_EXPORT_TABLE is unset" in capsys.readouterr().out
+    _cost_env.setenv("GCP_BILLING_EXPORT_TABLE", "just_a_table")
+    sc.check_cost(_Cur([_cost_cols()]))
+    assert sc.FAILS == 1 and "is not project.dataset.table" in capsys.readouterr().out
+
+
+def test_cost_check_fails_on_a_bad_regex_or_price(capsys, _cost_env):
+    _cost_env.setenv("ACTUAL_COST_ENABLED", "1")
+    _cost_env.setenv("AZURE_CLOUDOPS_METER_REGEX", "(unclosed")
+    _cost_env.setenv("BQ_PRICE_PER_TIB", "six")
+    sc = _script()
+    sc.check_cost(_Cur([_cost_cols()]))
+    out = capsys.readouterr().out
+    assert sc.FAILS == 2 and "AZURE_CLOUDOPS_METER_REGEX is not a valid" in out and "BQ_PRICE_PER_TIB" in out
+
+
+def test_cost_check_reports_the_last_refresh_per_account(capsys, _cost_env):
+    _cost_env.setenv("ACTUAL_COST_ENABLED", "1")
+    _cost_env.setenv("GCP_BILLING_EXPORT_TABLE", "p.d.t")
+    sc = _script()
+    log = [{"provider": "azure", "account_name": "az", "status": "ok", "rows_written": 12, "error": None, "fetched_at": "t"},
+           {"provider": "gcp", "account_name": "gp", "status": "permission_missing", "rows_written": 0,
+            "error": "grant bigquery.jobUser", "fetched_at": "t"},
+           {"provider": "gcp", "account_name": "gq", "status": "ok", "rows_written": 0, "error": None, "fetched_at": "t"}]
+    sc.check_cost(_Cur([_cost_cols(), ("FROM cloud_cost_fetch_log f", log)]))
+    out = capsys.readouterr().out
+    assert sc.FAILS == 0
+    assert "OK    azure az: last refresh ok" in out
+    assert "WARN  gcp gp: last refresh permission_missing" in out and "grant bigquery.jobUser" in out
+    assert "WARN  gcp gq" in out and "regex does not match" in out
+
+
+def test_runbooks_carry_the_cost_setup_commands():
+    g = (ROOT / "docs" / "GCP_ONBOARDING_READINESS.md").read_text()
+    a = (ROOT / "docs" / "AZURE_ONBOARDING_READINESS.md").read_text()
+    for needle in ("Cost setup (GCP)", "roles/bigquery.jobUser", "bq add-iam-policy-binding", "GCP_BILLING_EXPORT_TABLE="):
+        assert needle in g, needle
+    for needle in ("Cost setup (Azure)", "Cost Management Reader", "az role assignment create", "ACTUAL_COST_ENABLED=1"):
+        assert needle in a, needle
+
+
+# ── seed: stale directory rows ───────────────────────────────────────────────────────────────────────────────────
+
+def _seed(monkeypatch):
+    dotenv = types.ModuleType("dotenv")
+    dotenv.load_dotenv = lambda *a, **k: None
+    monkeypatch.setitem(sys.modules, "dotenv", dotenv)
+    spec = importlib.util.spec_from_file_location("seed_under_test", ROOT / "scripts" / "seed_multicloud_metric_catalog.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_prune_stale_directory_removes_only_unselected_placeholders_no_longer_in_code(monkeypatch):
+    seed = _seed(monkeypatch)
+    from app.providers.gcp.metric_catalog_data import DIRECTORY, CURATED, directory_service_key
+    curated_ns = {v[1] for v in CURATED.values()}
+    live_ns = next(ns for _n, ns in DIRECTORY if ns not in curated_ns)
+
+    class Cur:
+        def __init__(self):
+            self.deleted = []
+            # (id, service, namespace, n_sel); all are metric_name='' placeholders (the SQL filters on that)
+            self._rows = [
+                (1, "loadbalancing", "loadbalancing.googleapis.com/https/backend_request_bytes_count", 0),  # stale
+                (2, directory_service_key(live_ns), live_ns, 0),                                           # still in code
+                (3, "oldsvc", "old.googleapis.com/thing", 2),                                              # stale, selected
+            ]
+
+        def execute(self, sql, params=None):
+            self.last = " ".join(sql.split())
+            if self.last.startswith("DELETE"):
+                self.deleted.append(params[0])
+
+        def fetchall(self):
+            return self._rows
+
+    cur = Cur()
+    removed, kept = seed.prune_stale_directory(cur, "gcp", CURATED, DIRECTORY, directory_service_key)
+    assert cur.deleted == [1] and removed == 1
+    assert kept == [("oldsvc", "old.googleapis.com/thing")]
+
+
+def test_prune_stale_directory_select_only_looks_at_placeholder_rows(monkeypatch):
+    seed = _seed(monkeypatch)
+    from app.providers.gcp.metric_catalog_data import DIRECTORY, CURATED, directory_service_key
+    seen = []
+
+    class Cur:
+        def execute(self, sql, params=None):
+            seen.append(" ".join(sql.split()))
+
+        def fetchall(self):
+            return []
+
+    seed.prune_stale_directory(Cur(), "gcp", CURATED, DIRECTORY, directory_service_key)
+    assert "category = 'directory'" in seen[0] and "mc.metric_name = ''" in seen[0]
+    assert "DELETE" not in seen[0]
