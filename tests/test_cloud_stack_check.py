@@ -281,9 +281,9 @@ def test_cost_check_reports_the_last_refresh_per_account(capsys, _cost_env):
 def test_runbooks_carry_the_cost_setup_commands():
     g = (ROOT / "docs" / "GCP_ONBOARDING_READINESS.md").read_text()
     a = (ROOT / "docs" / "AZURE_ONBOARDING_READINESS.md").read_text()
-    for needle in ("Cost setup (GCP)", "roles/bigquery.jobUser", "bq add-iam-policy-binding", "GCP_BILLING_EXPORT_TABLE="):
+    for needle in ("Cost setup (GCP)", "roles/bigquery.jobUser", "bq add-iam-policy-binding", "--gcp-billing-table"):
         assert needle in g, needle
-    for needle in ("Cost setup (Azure)", "Cost Management Reader", "az role assignment create", "ACTUAL_COST_ENABLED=1"):
+    for needle in ("Cost setup (Azure)", "Cost Management Reader", "az role assignment create", "enable_multicloud_env.py"):
         assert needle in a, needle
 
 

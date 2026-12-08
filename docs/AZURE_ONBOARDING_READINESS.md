@@ -46,10 +46,13 @@ Optional, but it is what fills the Azure side of the Cloud Cost page. Reading co
 ```
 az role assignment create --assignee APP_CLIENT_ID --role "Cost Management Reader" --scope /subscriptions/SUBSCRIPTION_ID
 ```
-2. On prod make sure `/opt/monitoring-hub/app/.env` has `ACTUAL_COST_ENABLED=1`, then restart:
+2. On prod turn billed cost on (idempotent, keeps a `.env` backup; says "no restart needed" if it was already on):
 ```
+cd /opt/monitoring-hub/app
+/opt/monitoring-hub/venv/bin/python3 scripts/enable_multicloud_env.py
 sudo systemctl restart monitoring-hub
 ```
+   The first refresh then runs by itself within about 30 minutes of the account being onboarded; no clicking needed.
 3. Check: `python3 scripts/cloud_stack_check.py` section [8] shows the account's status after the first refresh (open the
    Cloud Cost page as an administrator and refresh). `permission_missing` means step 1. A subscription billed in a
    local currency without USD columns is refused with a message. 0 rows with status ok next to a non-zero "Not shown"
