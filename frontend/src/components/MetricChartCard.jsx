@@ -162,7 +162,7 @@ export default function MetricChartCard({
   const fr = freshness(lastT, Date.now(), meta?.period_seconds, meta?.poll_seconds, meta?.stale_after_seconds, !!meta?.sparse,
     meta?.last_collected_ts ? meta.last_collected_ts * 1000 : null);
   const breach = breachState(latest, warnLine, critLine, th?.comparison || ">");
-  const frLabel = { fresh: "fresh", late: "late", stale: "stale", unknown: "last point", idle: "no recent activity", none: "no data" }[fr.state];
+  const frLabel = { fresh: "fresh", late: "late", stale: "stale", unknown: "last point", idle: "up to date", none: "no data" }[fr.state];
 
   const end = Math.max(Date.now(), lastT || 0);
   const start = end - windowHours * 3600 * 1000;
@@ -207,7 +207,7 @@ export default function MetricChartCard({
           : "No datapoint in this window"}>
           ● {frLabel}
           {fr.collectedAge != null && ` · polled ${ageText(fr.collectedAge)} ago`}
-          {fr.age != null && ` · data ${ageText(displayAge(fr.age, meta?.period_seconds))} old`}
+          {fr.age != null && fr.state !== "idle" && ` · data ${ageText(displayAge(fr.age, meta?.period_seconds))} old`}
         </span>
       </div>
       {stats.length > 0 && (
