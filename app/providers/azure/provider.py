@@ -163,7 +163,7 @@ class AzureProvider(CloudProvider):
         try:
             cursor.execute("""
                 SELECT id, account_name, account_id, tenant_id, subscription_id,
-                       client_id, default_region
+                       client_id, default_region, azure_alerts_imported_at
                 FROM aws_accounts
                 WHERE status = 'active' AND provider = 'azure'
             """)

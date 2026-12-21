@@ -39,11 +39,17 @@ _ELB_SPARSE_PREFIXES = ("httpcode", "requestcount", "responselatency", "targetre
                         "rejectedconnection", "targetconnectionerror", "newconnection", "activeconnection", "processedbytes")
 
 
+# Azure publishes these only when requests arrive.
+_AZURE_SPARSE = {("storage_account", "availability"), ("storage_account", "successserverlatency"),
+                 ("storage_account", "successe2elatency"), ("key_vault", "availability"),
+                 ("key_vault", "serviceapilatency")}
+
+
 def is_sparse_metric(service, metric_name) -> bool:
     svc, name = (service or "").lower(), (metric_name or "").lower()
     if svc in ("alb", "nlb", "elb"):
         return name.startswith(_ELB_SPARSE_PREFIXES)           # request-based ones only; HealthyHostCount etc. publish continuously
-    return svc in SPARSE_SERVICES
+    return svc in SPARSE_SERVICES or (svc, name) in _AZURE_SPARSE
 
 
 def stale_after_seconds(interval_seconds):

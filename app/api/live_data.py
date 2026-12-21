@@ -123,7 +123,7 @@ def _get_db_accounts():
         cursor.execute("""
                 SELECT id, account_name, account_id,
                     default_region, status, role_arn, auth_mode, external_id,
-                    created_at, last_synced_at
+                    created_at, last_synced_at, provider
                 FROM aws_accounts
                 WHERE status = 'active'
                 ORDER BY created_at DESC
@@ -576,7 +576,8 @@ def _build_base_accounts():
 
     def process_account(acc):
         region  = acc.get("default_region")
-        summary = get_account_summary(region, role_arn=acc.get("role_arn"), external_id=acc.get("external_id"), account=acc)
+        summary = (get_account_summary(region, role_arn=acc.get("role_arn"), external_id=acc.get("external_id"), account=acc)
+                   if (acc.get("provider") or "aws") == "aws" else {})
         running = summary.get("ec2_running", 0)
         total   = summary.get("ec2_total",   0)
         avg_cpu = summary.get("ec2_avg_cpu", 0)

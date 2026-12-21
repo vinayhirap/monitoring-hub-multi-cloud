@@ -97,7 +97,8 @@ export function displayAge(ageMs, periodSecs) {
 export function breachState(value, warn, crit, comparison = ">") {
   if (value == null) return null;
   const lt = comparison === "<" || comparison === "<=";
-  const hit = t => t != null && (lt ? value <= t : value >= t);
+  const inclusive = comparison.endsWith("=");   // same strictness as the alert evaluator
+  const hit = t => t != null && ((lt ? value < t : value > t) || (inclusive && value === t));
   if (hit(crit)) return "critical";
   if (hit(warn)) return "warning";
   return "ok";

@@ -346,6 +346,36 @@ def _discover_managed_disks(compute_client, account_id, cursor) -> int:
     return count
 
 
+_STATE_QUERY = (
+    "Resources | project id, state = coalesce(tostring(properties.extended.instanceView.powerState.code), "
+    "tostring(properties.state), tostring(properties.status), tostring(properties.diskState), "
+    "tostring(properties.statusOfPrimary), tostring(properties.provisioningState))"
+)
+
+
+def _sync_states(cred, sub_id, account_id):
+    """One Resource Graph query fills resources.instance_state for every type (the UI's State column)."""
+    client = ResourceGraphClient(cred)
+    updates, token = [], None
+    while True:
+        options = QueryRequestOptions(skip_token=token) if token else None
+        response = client.resources(QueryRequest(query=_STATE_QUERY, subscriptions=[sub_id], options=options))
+        for row in response.data or []:
+            state = (row.get("state") or "").split("/")[-1].lower()
+            if state:
+                state = "available" if state == "succeeded" else state
+                updates.append((state[:30], account_id, row["id"]))
+        token = response.skip_token
+        if not token:
+            break
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.executemany("UPDATE resources SET instance_state = %s WHERE aws_account_id = %s AND resource_id = %s", updates)
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+
+
 def discover_account_resources(account: dict, secret: str) -> dict:
     """Run discovery for a single Azure account. Returns a per-type count."""
     cred = _credential(account, secret)
@@ -423,6 +453,11 @@ def discover_account_resources(account: dict, secret: str) -> dict:
     for svc, n in rg_by_service.items():
         if not counts.get(svc):
             counts[svc] = n
+
+    try:
+        _sync_states(cred, sub_id, account["id"])
+    except Exception as e:
+        logger.warning(f"[azure state] account={account['id']} failed: {e}")
 
     logger.info(f"Azure discovery for {account.get('account_name')}: {counts}")
     if not account.get("azure_alerts_imported_at"):
