@@ -2,9 +2,9 @@
 
 CloudOps thresholds are per account + metric, so several rules on one metric
 collapse to the strictest. Runs once per account, so later edits in CloudOps
-are never overwritten. Skipped (and logged): dynamic thresholds, Total/Count
-rules (their window differs from CloudOps's per-minute samples), and metrics
-not in the CloudOps catalog.
+are never overwritten. Total rules are divided by their window in minutes (an
+average rate, so a short burst can alert sooner than in Azure). Skipped (and
+logged): dynamic thresholds, Count rules, and metrics not in the catalog.
 """
 import logging
 
@@ -27,9 +27,11 @@ def _collect(rules):
             op = _OPS.get(str(getattr(c, "operator", "")))
             value = getattr(c, "threshold", None)
             agg = str(getattr(c, "time_aggregation", ""))
-            if not op or value is None or agg in ("Total", "Count"):
+            if not op or value is None or agg == "Count":
                 skipped.append(f"{rule.name}: {c.metric_name}")
                 continue
+            if agg == "Total":   # CloudOps samples are per-minute totals
+                value = value / max(rule.window_size.total_seconds() / 60, 1)
             namespace = c.metric_namespace or rule.target_resource_type or ""
             if not namespace and rule.scopes and "/providers/" in rule.scopes[0]:
                 parts = rule.scopes[0].split("/providers/")[-1].split("/")
@@ -77,6 +79,8 @@ def import_alert_rules(account, cred):
                     ON DUPLICATE KEY UPDATE warning_value = VALUES(warning_value),
                         critical_value = VALUES(critical_value), comparison = VALUES(comparison), enabled = 1
                 """, (account["id"], service, metric_id, warn, crit, op))
+                cur.execute("""INSERT IGNORE INTO account_metric_selections (aws_account_id, metric_id, enabled, source)
+                               VALUES (%s, %s, 1, 'discovered')""", (account["id"], metric_id))
                 imported += 1
         cur.execute("UPDATE aws_accounts SET azure_alerts_imported_at = NOW() WHERE id = %s", (account["id"],))
         conn.commit()
