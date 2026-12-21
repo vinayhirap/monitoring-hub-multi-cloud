@@ -7,6 +7,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "../api/api";
 import { PageHeader, KpiCard, KpiStrip, Panel, SegmentedControl, EmptyState, Skeleton } from "../components/ui";
 import { useAuth } from "../auth/AuthContext";
+import AzureSpend from "./AzureSpend";
 import "./ApiCost.css";
 
 const RANGES = [{ key: 1, label: "24 hours" }, { key: 7, label: "7 days" }, { key: 30, label: "30 days" }];
@@ -807,7 +808,7 @@ export default function ApiCost() {
         title="Cloud cost"
         subtitle={isAdmin ? "What CloudOps's own metric polling actually costs in the cloud, as billed" : "How many paid metric reads CloudOps made, from the usage it measured itself"}
       />
-      {isAdmin ? <><CostExplorer /><TierCost /><CostAlert /></> : <Metering />}
+      {isAdmin ? <><AzureSpend /><CostExplorer /><TierCost /><CostAlert /></> : <Metering />}
     </div>
   );
 }

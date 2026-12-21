@@ -980,3 +980,11 @@ def monthly_totals(current_user: dict = Depends(require_permission("usage.manage
             logger.exception("monthly-totals: %s report failed", p)
             reports[p] = {"state": "error"}
     return build_monthly_totals(reports, today)
+
+
+@router.get("/azure-spend")
+def azure_spend_report(days: int = Query(30, ge=1, le=90),
+                       current_user: dict = Depends(require_permission("usage.manage"))):
+    require_org_wide(current_user, "Billed cost")
+    from app.azure_spend import spend
+    return {"days": days, "accounts": spend(days)}
