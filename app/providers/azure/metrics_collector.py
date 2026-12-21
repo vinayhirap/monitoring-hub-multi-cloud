@@ -283,6 +283,11 @@ _HOURLY_GRAIN_METRICS = {("storage_account", "UsedCapacity")}
 # Metrics with a 5-minute minimum grain (Azure rejects PT1M with BadRequest).
 _FIVE_MIN_GRAIN_METRICS = {("app_service", "HealthCheckStatus")}
 
+# Published irregularly: look back 6 h so a late or occasional point is not missed.
+_WIDE_WINDOW_METRICS = {("sql_database", "storage_percent"), ("storage_account", "Availability"),
+                        ("storage_account", "SuccessServerLatency"), ("key_vault", "ServiceApiLatency"),
+                        ("key_vault", "Availability")}
+
 # kube_pod_status_phase is only meaningful split by its `phase` dimension:
 # stored as the number of pods in a non-healthy phase.
 _POD_PHASE_METRIC = ("aks_cluster", "kube_pod_status_phase")
@@ -320,15 +325,17 @@ def _plan_calls(service, metric_names, window_seconds):
         stat = _statistic_for(service, name)
         hourly = (service, name) in _HOURLY_GRAIN_METRICS
         phase = (service, name) == _POD_PHASE_METRIC
-        key = (stat, 60 if hourly else 5 if (service, name) in _FIVE_MIN_GRAIN_METRICS else 1, "phase eq '*'" if phase else None)
+        key = (stat, 60 if hourly else 5 if (service, name) in _FIVE_MIN_GRAIN_METRICS else 1, "phase eq '*'" if phase else None, (service, name) in _WIDE_WINDOW_METRICS)
         groups.setdefault(key, []).append(name)
     calls = []
-    for (stat, grain, flt), names in groups.items():
+    for (stat, grain, flt, wide), names in groups.items():
         calls.append({
             "names": names, "statistic": stat, "grain_minutes": grain, "filter": flt,
             # an hourly-grain metric needs a window spanning >= 2 buckets
             "window_seconds": max(window_seconds, 3 * 3600) if grain == 60 else max(window_seconds, 900) if grain == 5 else window_seconds,
         })
+        if wide:
+            calls[-1]["window_seconds"] = max(calls[-1]["window_seconds"], 6 * 3600)
     return calls
 
 

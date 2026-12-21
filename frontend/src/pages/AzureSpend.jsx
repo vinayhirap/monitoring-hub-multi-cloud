@@ -26,8 +26,10 @@ export default function AzureSpend() {
   if (d && !d.accounts.length) return null;   // no Azure account onboarded
   return (
     <Panel title="Azure spend" subtitle="Whole subscription bill before tax, in the billing currency">
-      <SegmentedControl label="Range" options={[7, 30, 90].map(n => ({ key: n, label: `${n}D` }))} value={days} onChange={setDays} />
-      <SegmentedControl label="Group by" options={[{ key: "service", label: "Service" }, { key: "resource_group", label: "Resource group" }]} value={by} onChange={setBy} />
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
+        <SegmentedControl label="Range" options={[7, 30, 90].map(n => ({ key: n, label: `${n}D` }))} value={days} onChange={setDays} />
+        <SegmentedControl label="Group by" options={[{ key: "service", label: "Service" }, { key: "resource_group", label: "Resource group" }]} value={by} onChange={setBy} />
+      </div>
       {failed && <p className="ac-dim">Could not be loaded.</p>}
       {!d && !failed && <Skeleton h={120} />}
       {d && d.accounts.map(a => {

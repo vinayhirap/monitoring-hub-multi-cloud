@@ -20,8 +20,13 @@ export function fmtSeconds(v) {
   return `${trim(v / 60, 2)} min`;
 }
 
-export function fmtMetricValue(v, unit, symbol) {
+// Azure's unit names differ from CloudWatch's.
+const AZURE_UNITS = { MilliSeconds: "Milliseconds", BytesPerSecond: "Bytes/Second", CountPerSecond: "Count/Second" };
+
+export function fmtMetricValue(v, rawUnit, symbol) {
+  const unit = AZURE_UNITS[rawUnit] || rawUnit;
   if (v == null || Number.isNaN(v)) return "—";
+  if (symbol === rawUnit && unit !== rawUnit) symbol = undefined;
   switch (unit) {
     case "Percent":       return `${trim(v, 2)}%`;
     case "Seconds":       return fmtSeconds(v);

@@ -42,7 +42,7 @@ _ELB_SPARSE_PREFIXES = ("httpcode", "requestcount", "responselatency", "targetre
 # Azure publishes these only when requests arrive.
 _AZURE_SPARSE = {("storage_account", "availability"), ("storage_account", "successserverlatency"),
                  ("storage_account", "successe2elatency"), ("key_vault", "availability"),
-                 ("key_vault", "serviceapilatency")}
+                 ("key_vault", "serviceapilatency"), ("sql_database", "storage_percent")}
 
 
 def is_sparse_metric(service, metric_name) -> bool:

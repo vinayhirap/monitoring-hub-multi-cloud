@@ -149,6 +149,16 @@ class AzureProvider(CloudProvider):
         # console federation approach required.
         tenant_id = account.get("tenant_id") or ""
         rid = resource_id or ""
+        if not rid:
+            # Page-level button: no single resource, so open the portal's list for this resource type.
+            from app.providers.azure.metric_catalog_data import CURATED
+            entry = CURATED.get(service or "")
+            base = f"https://portal.azure.com/#@{tenant_id}"
+            if entry:
+                arm_type = "Microsoft.Web/sites" if service == "function_app" else entry[1]
+                return f"{base}/browse/{arm_type.replace('/', '%2F')}"
+            sub_id = account.get("subscription_id") or account.get("account_id")
+            return f"{base}/resource/subscriptions/{sub_id}/overview"
         if not rid.startswith("/"):
             rid = f"/{rid}"
         return f"https://portal.azure.com/#@{tenant_id}/resource{rid}/overview"
