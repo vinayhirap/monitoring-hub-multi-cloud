@@ -50,8 +50,10 @@ def _merge(op, limits, old):
         keep = old and (old[0] <= crit if above else old[0] >= crit)
         warn = old[0] if keep else crit
     if crit is None:
-        keep = old and (old[1] >= warn if above else old[1] <= warn)
-        crit = old[1] if keep else warn
+        # Keep an existing critical only if it is strictly beyond the warning; otherwise store a
+        # value no metric reaches (the column is NOT NULL), so a warning-level rule never pages as critical.
+        keep = old and (old[1] > warn if above else old[1] < warn)
+        crit = old[1] if keep else (1e30 if above else -1e30)
     return warn, crit
 
 

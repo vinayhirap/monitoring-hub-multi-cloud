@@ -81,7 +81,8 @@ export default function MetricChartCard({
     ? { ...rawTh, warning: inv100(rawTh.warning), critical: inv100(rawTh.critical), comparison: flip[rawTh.comparison] || rawTh.comparison }
     : rawTh;
   const warnLine = th ? th.warning : (invert ? inv100(warningThreshold) : warningThreshold);
-  const critLine = th ? th.critical : (invert ? inv100(criticalThreshold) : criticalThreshold);
+  const rawCrit = th ? th.critical : (invert ? inv100(criticalThreshold) : criticalThreshold);
+  const critLine = rawCrit != null && Math.abs(rawCrit) >= 1e30 ? null : rawCrit;   // warning-only rule
   const sameLine = warnLine != null && critLine != null && warnLine === critLine;   // anomaly-only bound
   const alert = meta?.alert && ["firing"].includes(meta.alert.state) ? meta.alert : null;
   const sevColor = alert ? SEV_COLOR[alert.severity] || SEV_COLOR.INFO : null;
