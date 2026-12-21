@@ -6,7 +6,36 @@ the azure-mgmt-* SDKs. No stubs: validate_credentials really calls ARM,
 discover_resources really enumerates resources, get_console_url builds a
 real Azure Portal deep link.
 """
+import itertools
+import logging
+
 from app.providers.base import CloudProvider
+
+logger = logging.getLogger(__name__)
+
+# How many resources preflight() will scan, at most, looking for one that publishes platform metrics.
+_PROBE_SCAN_LIMIT = 500
+
+
+def _metric_capable_types() -> set:
+    """Lower-cased ARM resource types CloudOps collects metrics for (curated + directory catalogue)."""
+    from app.providers.azure.metric_catalog_data import CURATED, DIRECTORY
+    types = {entry[1].lower() for entry in CURATED.values()}
+    types.update(ns.lower() for _, ns in DIRECTORY)
+    return types
+
+
+def _probe_error_kind(exc) -> str:
+    """Classify a failed metric-definitions probe: 'authz' (the principal really lacks Monitoring Reader),
+    'unsupported' (the probed resource type does not publish platform metrics: a 400 BadRequest, harmless),
+    or 'other'. Only 'authz' justifies telling the operator to assign Monitoring Reader."""
+    status = getattr(exc, "status_code", None)
+    text = str(exc)
+    if status in (401, 403) or "AuthorizationFailed" in text or "AuthenticationFailed" in text:
+        return "authz"
+    if status == 400 or "not a supported platform metric namespace" in text or "BadRequest" in text:
+        return "unsupported"
+    return "other"
 
 
 class AzureProvider(CloudProvider):
@@ -78,14 +107,26 @@ class AzureProvider(CloudProvider):
             except Exception as e:
                 warnings.append(f"Could not read the Microsoft.Insights registration: {e}")
             try:
-                first = next(iter(rm.resources.list()), None)
-                if first is None:
-                    warnings.append("The subscription has no resources yet, so metric access (Monitoring Reader) could not be verified.")
+                # Probe a resource whose type actually publishes platform metrics. The first resource in a subscription
+                # can be a placeholder that does not (e.g. the free-trial Microsoft.BillingBenefits/freeServices), and
+                # asking Azure Monitor about it returns a 400 that used to be misreported as a missing Monitoring Reader.
+                capable = _metric_capable_types()
+                probe = next((r for r in itertools.islice(rm.resources.list(), _PROBE_SCAN_LIMIT)
+                              if (getattr(r, "type", "") or "").lower() in capable), None)
+                if probe is None:
+                    logger.info("azure preflight: no resource of a metric-capable type yet; Monitoring Reader not probed")
                 else:
-                    list(MonitorManagementClient(cred, sub).metric_definitions.list(first.id))
+                    list(MonitorManagementClient(cred, sub).metric_definitions.list(probe.id))
             except Exception as e:
-                warnings.append("Metric definitions could not be read; assign the 'Monitoring Reader' role to the service "
-                                f"principal on the subscription. Detail: {e}")
+                kind = _probe_error_kind(e)
+                if kind == "authz":
+                    warnings.append("Metric definitions could not be read; assign the 'Monitoring Reader' role to the service "
+                                    f"principal on the subscription. Detail: {e}")
+                elif kind == "unsupported":
+                    logger.info(f"azure preflight: metric probe hit a resource type without platform metrics (ignored): {e}")
+                else:
+                    warnings.append(f"Could not verify metric access right now ({type(e).__name__}); "
+                                    "run Test Connection again, or check network access to management.azure.com.")
         except Exception as e:
             warnings.append(f"Preflight could not run: {e}")
         return warnings

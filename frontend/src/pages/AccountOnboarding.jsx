@@ -486,29 +486,6 @@ export default function AccountOnboarding() {
           </p>
         </div>
 
-        {success && (
-          <div className="ob-success">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <polyline points="20 6 9 17 4 12"/>
-            </svg>
-            <strong>{success}</strong> onboarded successfully!
-            {" "}Next: <Link to="/environments" className="ob-success-link">classify its resources as PROD or NON-PROD</Link>.
-            They appear there after the first discovery run (a few minutes); anything unclassified is alerted at prod strength until then. The Environments page keeps a reminder for this account until its resources are placed.
-            <button onClick={() => setSuccess(null)} aria-label="Dismiss"><XIcon size={13} /></button>
-          </div>
-        )}
-        {apiErr && (
-          <div className="ob-api-err">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="10"/>
-              <line x1="12" y1="8" x2="12" y2="12"/>
-              <line x1="12" y1="16" x2="12.01" y2="16"/>
-            </svg>
-            {apiErr}
-            <button onClick={() => setApiErr(null)} aria-label="Dismiss"><XIcon size={13} /></button>
-          </div>
-        )}
-
         <form className="onboard-form" onSubmit={handleSubmit} noValidate>
 
           {/* Account Identity */}
@@ -815,6 +792,34 @@ export default function AccountOnboarding() {
             </button>
           </div>
         </form>
+
+        {/* Result of the Onboard Account click: shown right under the button, not at the top of the page */}
+        {(success || apiErr) && (
+          <div className="ob-result">
+            {success && (
+              <div className="ob-success">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+                <strong>{success}</strong> onboarded successfully!
+                {" "}Next: <Link to="/environments" className="ob-success-link">classify its resources as PROD or NON-PROD</Link>.
+                They appear there after the first discovery run (a few minutes); anything unclassified is alerted at prod strength until then. The Environments page keeps a reminder for this account until its resources are placed.
+                <button onClick={() => setSuccess(null)} aria-label="Dismiss"><XIcon size={13} /></button>
+              </div>
+            )}
+            {apiErr && (
+              <div className="ob-api-err">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="12" r="10"/>
+                  <line x1="12" y1="8" x2="12" y2="12"/>
+                  <line x1="12" y1="16" x2="12.01" y2="16"/>
+                </svg>
+                {apiErr}
+                <button onClick={() => setApiErr(null)} aria-label="Dismiss"><XIcon size={13} /></button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Sidebar queue */}

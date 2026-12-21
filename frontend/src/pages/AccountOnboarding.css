@@ -59,6 +59,10 @@
   color: inherit; font-size: 13px; opacity: 0.7; padding: 0 2px;
 }
 .ob-success button:hover, .ob-api-err button:hover { opacity: 1; }
+/* banners now sit under the Onboard Account button (below the form card) */
+.ob-result { margin-top: 16px; }
+.ob-result .ob-success, .ob-result .ob-api-err { margin-bottom: 0; }
+.ob-result .ob-success + .ob-api-err { margin-top: 10px; }
 
 .onboard-form {
   background: var(--bg-card, #0d1627);
