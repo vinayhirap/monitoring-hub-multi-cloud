@@ -425,6 +425,12 @@ def discover_account_resources(account: dict, secret: str) -> dict:
             counts[svc] = n
 
     logger.info(f"Azure discovery for {account.get('account_name')}: {counts}")
+    if not account.get("azure_alerts_imported_at"):
+        try:
+            from app.providers.azure.alert_import import import_alert_rules
+            import_alert_rules(account, cred)
+        except Exception as e:
+            logger.warning(f"[azure alert import] account={account['id']} failed, will retry: {e}")
     return counts
 
 

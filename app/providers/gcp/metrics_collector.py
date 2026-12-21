@@ -634,6 +634,16 @@ def _record_usage(series):
 _CURRENT_TIER = "unknown"
 
 
+def _mark_synced(account_pk):
+    """Overview reads last_synced_at; only the AWS runner used to set it."""
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("UPDATE aws_accounts SET last_synced_at = NOW() WHERE id = %s", (account_pk,))
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+
+
 def collect_all_gcp_accounts(categories=None, only_metric_names=None, window_seconds: int = _WINDOW_SECONDS,
                              tier_label: str = "unknown") -> dict:
     """Runs collect_account_metrics() for every active GCP account. Used by the scheduler.
@@ -655,6 +665,8 @@ def collect_all_gcp_accounts(categories=None, only_metric_names=None, window_sec
         r = collect_account_metrics(account, categories=categories, only_metric_names=only_metric_names,
                                      window_seconds=window_seconds)
         totals["pushed"] += r["pushed"]
+        if r["pushed"]:
+            _mark_synced(account["id"])
         if r["errors"]:
             totals["errors"].append({"account_id": account["id"], "errors": r["errors"]})
             for e in r["errors"]:

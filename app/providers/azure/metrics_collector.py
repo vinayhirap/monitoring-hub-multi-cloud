@@ -280,6 +280,9 @@ _NAMESPACE_OVERRIDES = {"function_app": "Microsoft.Web/sites"}
 # Metrics Azure only publishes at a 1-hour time grain.
 _HOURLY_GRAIN_METRICS = {("storage_account", "UsedCapacity")}
 
+# Metrics with a 5-minute minimum grain (Azure rejects PT1M with BadRequest).
+_FIVE_MIN_GRAIN_METRICS = {("app_service", "HealthCheckStatus")}
+
 # kube_pod_status_phase is only meaningful split by its `phase` dimension:
 # stored as the number of pods in a non-healthy phase.
 _POD_PHASE_METRIC = ("aks_cluster", "kube_pod_status_phase")
@@ -317,14 +320,14 @@ def _plan_calls(service, metric_names, window_seconds):
         stat = _statistic_for(service, name)
         hourly = (service, name) in _HOURLY_GRAIN_METRICS
         phase = (service, name) == _POD_PHASE_METRIC
-        key = (stat, 60 if hourly else 1, "phase eq '*'" if phase else None)
+        key = (stat, 60 if hourly else 5 if (service, name) in _FIVE_MIN_GRAIN_METRICS else 1, "phase eq '*'" if phase else None)
         groups.setdefault(key, []).append(name)
     calls = []
     for (stat, grain, flt), names in groups.items():
         calls.append({
             "names": names, "statistic": stat, "grain_minutes": grain, "filter": flt,
             # an hourly-grain metric needs a window spanning >= 2 buckets
-            "window_seconds": max(window_seconds, 3 * 3600) if grain == 60 else window_seconds,
+            "window_seconds": max(window_seconds, 3 * 3600) if grain == 60 else max(window_seconds, 900) if grain == 5 else window_seconds,
         })
     return calls
 
@@ -453,6 +456,16 @@ def _record_usage(calls):
 _CURRENT_TIER = "unknown"
 
 
+def _mark_synced(account_pk):
+    """Overview reads last_synced_at; only the AWS runner used to set it."""
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("UPDATE aws_accounts SET last_synced_at = NOW() WHERE id = %s", (account_pk,))
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+
+
 def collect_all_azure_accounts(categories=None, only_metric_names=None, window_seconds: int = 600,
                                tier_label: str = "unknown") -> dict:
     """Runs collect_account_metrics() for every active Azure account. Used by the scheduler.
@@ -494,6 +507,8 @@ def collect_all_azure_accounts(categories=None, only_metric_names=None, window_s
             logger.warning(f"[azure collector] account={account['id']} collection cycle crashed: {e}")
             continue
         totals["pushed"] += r["pushed"]
+        if r["pushed"]:
+            _mark_synced(account["id"])
         if r["errors"]:
             totals["errors"].append({"account_id": account["id"], "errors": r["errors"]})
             for e in r["errors"]:

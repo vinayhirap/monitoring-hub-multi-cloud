@@ -440,7 +440,7 @@ function Metering() {
     <div className="ac-metering">
       <div className="ac-metering-head"><SegmentedControl label="Range" options={RANGES} value={days} onChange={setDays} /></div>
       <div className="ac-banner" role="note">
-        <strong>List-price estimate of CloudOps's own reads, not the invoice.</strong> It does not include custom metrics, logs, alarms or other callers, so it is not a ceiling for the AWS bill. Azure and GCP have no actual-bill source yet, so for them this is the only figure.
+        <strong>List-price estimate of CloudOps's own reads, not the invoice.</strong> It does not include custom metrics, logs, alarms or other callers, so it is not a ceiling for the AWS bill. Actual billed cost, including Azure and GCP, is shown in the actual-cost section when it is enabled on the server.
       </div>
 
       {error && <EmptyState title="Usage could not be loaded" body={error.status === 403 ? "You do not have access to this page." : "Try again in a moment."} />}

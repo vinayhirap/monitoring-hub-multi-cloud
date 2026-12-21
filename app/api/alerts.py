@@ -305,7 +305,7 @@ def get_alerts(
     limit: int = Query(500, ge=1, le=_MAX_LIMIT),
     offset: int = Query(0, ge=0),
     account_id: Optional[int] = Query(None),
-    q: Optional[str] = Query(None, max_length=100),
+    q: Optional[str] = Query(None, max_length=512),
     priority: Optional[int] = Query(None, ge=1, le=4),
     current_user: dict = Depends(require_permission("alerts.view")),
 ):
