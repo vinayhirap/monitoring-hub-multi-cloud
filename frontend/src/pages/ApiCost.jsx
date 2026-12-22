@@ -530,8 +530,8 @@ function TierCost() {
                   <rect className="ac-bar-bg" x="0" y="0" width="100" height="8" rx="2" />
                   {t.usd > 0 && <rect className="ac-bar-fill" x="0" y="0" width={Math.max(1, (100 * t.usd) / max)} height="8" rx="2" />}
                 </svg>
-                <span className="ac-bar-num">{t.free ? "free" : <>{usd(t.usd)} <span className="ac-dim">({t.share_pct}%)</span></>}</span>
-                <span className="ac-bar-sub">{n(t.units)} {UNIT_LABEL[t.unit] || t.unit}{t.unpriced_units > 0 ? " · some reads have no price set" : ""}{t.halve_saving_usd ? ` · half as often: about −${usd(t.halve_saving_usd)}` : ""}</span>
+                <span className="ac-bar-num" title={t.free_reason || undefined}>{t.free ? "free" : <>{usd(t.usd)} <span className="ac-dim">({t.share_pct}%)</span></>}</span>
+                <span className="ac-bar-sub">{n(t.units)} {UNIT_LABEL[t.unit] || t.unit}{t.unpriced_units > 0 ? " · some reads have no price set" : ""}{t.free_reason ? " · inside the free monthly allowance" : ""}{t.halve_saving_usd ? ` · half as often: about −${usd(t.halve_saving_usd)}` : ""}</span>
               </li>
             ))}
           </ul>

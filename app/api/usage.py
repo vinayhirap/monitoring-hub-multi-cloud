@@ -806,7 +806,7 @@ def _tier_label(tier):
             "ui": "Pages opened by users", "discovery": "Metric discovery"}.get(tier, tier)
 
 
-def build_tier_cost(rows, days, env_polling=None, now=None):
+def build_tier_cost(rows, days, env_polling=None, now=None, month_rows=()):
     """Estimated CloudOps cost per (cloud, polling tier). Pure: no database. `env_polling` is env_polling_state()'s dict."""
     now = time.time() if now is None else now
     providers, meta = aggregate(rows)
@@ -824,17 +824,30 @@ def build_tier_cost(rows, days, env_polling=None, now=None):
             else:
                 ln["units"] += t["units"]
                 ln["usd"] += t["list_price_usd"]
+    # A provider still inside its monthly free allowance is billed nothing, so its lines show as free, not as a list price.
+    month_providers, _ = aggregate(month_rows)
+    inside = {}
+    for name in providers:
+        pos = free_allowance_position(name, month_providers.get(name, {}).get("units", 0), now)
+        if pos and not pos["over_single_allowance"]:
+            inside[name] = pos
+    for ln in lines.values():
+        if ln["provider"] in inside:
+            ln["list_usd"], ln["usd"] = ln["usd"], 0.0
     total = sum(ln["usd"] for ln in lines.values())
     out = []
     for ln in sorted(lines.values(), key=lambda x: (-x["usd"], x["provider"], x["tier"])):
-        free = ln["tier"] in FREE_TIERS
+        pos = inside.get(ln["provider"])
+        free = ln["tier"] in FREE_TIERS or bool(pos)
         polling = ln["tier"] not in USER_TRIGGERED_TIERS and not free
         usd = round(ln["usd"], 4)
         out.append({"provider": ln["provider"], "tier": ln["tier"], "label": _tier_label(ln["tier"]),
                     "usd": usd, "share_pct": round(100.0 * ln["usd"] / total, 1) if total else 0.0,
                     "units": ln["units"], "unit": UNITS.get(ln["provider"], "units"), "calls": ln["calls"],
                     "request_units": ln["request_units"], "unpriced_units": ln["unpriced_units"],
-                    "free": free, "user_triggered": ln["tier"] in USER_TRIGGERED_TIERS,
+                    "free": free, "free_reason": (f"Inside the free monthly allowance: {pos['month_to_date']:,} of {pos['limit']:,} "
+                                                  f"{pos['unit']} used this month. List price would be {ln['list_usd']:.4f} USD.") if pos else None,
+                    "user_triggered": ln["tier"] in USER_TRIGGERED_TIERS,
                     "halve_saving_usd": round(usd / 2.0, 4) if polling and usd > 0 else None})
     levers = []
     polling_lines = [x for x in out if x["halve_saving_usd"]]
@@ -853,8 +866,8 @@ def build_tier_cost(rows, days, env_polling=None, now=None):
         levers.append({"kind": "env_polling_off",
                        "text": "Environment polling is OFF, so NON-PROD resources are polled as often as PROD. Turning it on "
                                "lowers only NON-PROD polling; PROD and unplaced resources are unchanged."})
-    notes = ["List-price estimate of CloudOps's own metered reads, not the invoice. Free tiers are ignored, so Azure and GCP "
-             "figures are a ceiling. Rows with no stored rate are counted as unpriced, not as zero.",
+    notes = ["List-price estimate of CloudOps's own metered reads, not the invoice. A cloud still inside its free monthly "
+             "allowance is shown as free. Rows with no stored rate are counted as unpriced, not as zero.",
              "A tier's savings line is arithmetic (calls scale with 1 / polling interval), not a forecast of the bill."]
     fresh = freshness(meta, days, now)
     if fresh["status"] == "delayed":
@@ -883,7 +896,18 @@ def polling_tiers(days: int = Query(7), current_user: dict = Depends(get_current
     except Exception:
         logger.exception("polling-tiers: environment polling state unavailable")
         env_state = None
-    report = build_tier_cost(rows, days, env_state)
+    month_start = datetime.fromtimestamp(time.time(), tz=timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month_rows = []
+    try:
+        conn = get_connection(); cur = conn.cursor()
+        try:
+            month_days = int((time.time() - month_start.timestamp()) // 86400) + 1
+            month_rows = rows_since(_fetch(month_days, cur)[0], month_start.timestamp())
+        finally:
+            cur.close(); conn.close()
+    except Exception:
+        logger.exception("polling-tiers: month usage unavailable; free allowance not applied")
+    report = build_tier_cost(rows, days, env_state, month_rows=month_rows)
     if truncated:
         report["notes"].append(f"More than {MAX_ROWS:,} usage rows in range: only the newest are included, totals are too low.")
     return report
