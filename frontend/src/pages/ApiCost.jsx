@@ -23,7 +23,7 @@ const STATUS_TEXT = {
 };
 
 const n = v => Number(v || 0).toLocaleString();
-const usd = v => `$${Number(v || 0).toFixed(Number(v) >= 1 ? 2 : 4)}`;
+const usd = v => `$${Number(v || 0).toFixed(Number(v) === 0 ? 2 : Number(v) >= 1 ? 2 : 4)}`;
 const usdFine = v => `$${Number(v || 0).toFixed(Number(v) >= 0.01 ? 4 : 7)}`;     // per-unit rates are tiny: never show them as $0.0000
 
 function ago(minutes) {
@@ -332,7 +332,7 @@ function CostExplorer() {
           <KpiCard label="Average per settled day" value={d.totals.avg_per_settled_day_usd == null ? "n/a" : usd(d.totals.avg_per_settled_day_usd)}
                    sub={`${d.totals.settled_days} settled days`} />
           <KpiCard label={isAws ? "Metrics requested" : "Billed usage (paid calls)"} value={d.totals.metrics_requested == null ? "n/a" : n(d.totals.metrics_requested)}
-                   sub={d.totals.usd_per_unit == null ? "fills in after the next refresh"
+                   sub={d.totals.metrics_requested === 0 ? "none billed (free allowance)" : d.totals.usd_per_unit == null ? "fills in after the next refresh"
                      : isAws ? `AWS rate: ${usd(d.totals.usd_per_1000_metrics)} per 1,000 metrics` : `${usdFine(d.totals.usd_per_unit)} per ${d.totals.unit || "unit"} billed`} />
         </KpiStrip>}
 
