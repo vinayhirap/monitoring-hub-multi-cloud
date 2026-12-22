@@ -328,7 +328,7 @@ function CostExplorer() {
 
       <div className={loading ? "ac-dimmed" : undefined}>
         {d.state !== "no_accounts" && <KpiStrip>
-          <KpiCard label="CloudOps polling, billed" tone="ok" value={usd(total)} sub={`${d.range.start} to ${d.through_date || d.range.end} · AWS lags ~48 h`} />
+          <KpiCard label="CloudOps polling, billed" tone="ok" value={usd(total)} sub={`${d.range.start} to ${d.through_date || d.range.end} · ${pname} lags ~48 h`} />
           <KpiCard label="Average per settled day" value={d.totals.avg_per_settled_day_usd == null ? "n/a" : usd(d.totals.avg_per_settled_day_usd)}
                    sub={`${d.totals.settled_days} settled days`} />
           <KpiCard label={isAws ? "Metrics requested" : "Billed usage (paid calls)"} value={d.totals.metrics_requested == null ? "n/a" : n(d.totals.metrics_requested)}
@@ -338,6 +338,9 @@ function CostExplorer() {
 
         {d.state === "no_accounts" ? (
           <EmptyState title={`No ${pname} accounts are onboarded yet`} body={`When a ${pname} account is added, its CloudOps polling cost appears here after the next refresh. Nothing to configure on this page.`} />
+        ) : d.groups.length === 0 && !isAws && d.state === "ok" ? (
+          <EmptyState title={`${pname} billed $0.00 for CloudOps polling`}
+                      body={`Between ${d.range.start} and ${d.through_date || d.range.end}, ${pname} reported no charge for CloudOps's metric calls. They are inside the free monthly allowance, so the cost is zero. Amounts are in USD.`} />
         ) : d.groups.length === 0 ? (
           <EmptyState title="No CloudOps polling charges in this selection" body="Change the date range or filters. Days the cloud has not reported yet have no data, and free-tier usage is billed at zero." />
         ) : (
