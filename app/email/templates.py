@@ -232,11 +232,8 @@ def render(*, preheader="", eyebrow="", title="", accent="INFO", intro=None, fac
                  f'mso-padding-alt:12px 28px;font-family:{_FONT};font-size:14px;line-height:20px;font-weight:700;">'
                  f'<a href="{esc(url)}" target="_blank" style="color:{fg};text-decoration:none;font-family:{_FONT};'
                  f'font-size:14px;line-height:20px;font-weight:700;display:inline-block;">'
-                 f'<font color="{fg}">{esc(button[0])}</font></a>'
+                 f'<span style="color:{fg};text-decoration:none;"><font color="{fg}">{esc(button[0])}</font></span></a>'
                  '</td></tr></table></td></tr>')
-        h.append(f'<tr><td style="padding:6px 24px 0 24px;font-family:{_FONT};font-size:12px;line-height:18px;color:#78909C;">'
-                 f'Button not working? Copy this link into your browser:<br>'
-                 f'<span style="font-family:{_MONO};word-break:break-all;color:#546E7A;">{esc(url)}</span></td></tr>')
     if fallback_note:
         h.append(f'<tr><td style="padding:12px 24px 0 24px;font-family:{_FONT};font-size:12px;line-height:18px;color:#607D8B;">{esc(fallback_note)}</td></tr>')
     h.append(f'<tr><td style="padding:24px;font-family:{_FONT};">'

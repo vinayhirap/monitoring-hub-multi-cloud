@@ -386,3 +386,7 @@
 .alert-strip-warn .as-btn { border-color: rgba(245,158,11,0.4); color: var(--yellow, #f59e0b); }
 .alert-strip-warn .as-btn:hover { background: rgba(245,158,11,0.12); }
 [data-theme="light"] .alert-strip.alert-strip-warn { background: rgba(217,119,6,0.06); border-color: rgba(217,119,6,0.25); }
+
+/* Account card: name, ring, region picker */
+.account-card .acc-name { overflow-wrap:anywhere; }
+.acc-region-select { width:100%; cursor:pointer; }

@@ -5,11 +5,10 @@ import { useAuth } from "../auth/AuthContext";
 import { useAlertSync } from "../hooks/useAlertSync";
 import { getLiveAccounts } from "../api/api";
 import { useDashboardData } from "../hooks/useDashboardData";
-import { summarize, ageLabel } from "../utils/dashboardModel";
-import { buildServiceChips, syncFreshness } from "../utils/serviceChips";
+import { summarize } from "../utils/dashboardModel";
 import { StatusHero, KpiRow, ActivityPanel, FeedPanel, MatrixPanel, TopResourcesPanel, IncidentsPanel, IntelligencePanel, CoveragePanel, PanelSkeleton } from "./overview/panels";
 import { PageHeader } from "../components/ui";
-import { AlertOctagonIcon, AlertTriangleIcon, RefreshCwIcon } from "../components/icons";
+import { RefreshCwIcon } from "../components/icons";
 import "./Overview.css";
 import "./overview/dash.css";
 import { useTimezone } from "../contexts/TimezoneContext";
@@ -124,7 +123,6 @@ export default function Overview() {
   const [loadError,   setLoadError]   = useState(false);
   const [filter,      setFilter]      = useState("All");
   const [lastSync,    setLastSync]    = useState(null);
-  const [expandedIds, setExpandedIds] = useState(new Set());
 
   // Fleet-wide health summary (2026-09-14) -- one server-side aggregate
   // call across every account, not N per-account calls from here. See
@@ -188,14 +186,6 @@ export default function Overview() {
   // worker, so the Overview trailed the Alerts page by minutes.
   useAlertSync(loadAll);
 
-
-  function toggleExpand(accountId) {
-    setExpandedIds(prev => {
-      const next = new Set(prev);
-      next.has(accountId) ? next.delete(accountId) : next.add(accountId);
-      return next;
-    });
-  }
 
   // Group into logical accounts
   const grouped = groupByAccount(scopeAcct ? accounts.filter(a => String(a.account_id) === scopeAcct) : accounts);
@@ -318,11 +308,7 @@ export default function Overview() {
               <AccountGroupCard
                 key={group.account_id}
                 group={group}
-                now={now}
-                expanded={expandedIds.has(group.account_id)}
-                onToggle={() => toggleExpand(group.account_id)}
                 onRegionClick={(regionRow) => navigate(`/accounts/${regionRow.id}/services`)}
-                onServiceClick={(rowId, serviceKey) => navigate(`/accounts/${rowId}/${serviceKey}`)}
               />
             ))}
           </div>
@@ -345,258 +331,47 @@ export default function Overview() {
 }
 
 // ─── Account Group Card ──────────────────────────────────────────────────────
+// Account name, health ring and a region picker. Choosing a region opens that region's Services page.
 
-function AccountGroupCard({ group, now, expanded, onToggle, onRegionClick, onServiceClick }) {
+function AccountGroupCard({ group, onRegionClick }) {
   const status = aggregateStatus(group.regions);
-  const stats  = aggregateStats(group.regions);
-  const regionCount = group.regions.length;
-
-  // Same server-computed counts that drove this account's status pill
-  // above (via aggregateStatus/aggregateStats) -- the badge below can
-  // never disagree with the ring/pill the way the old
-  // alerts.filter(a => a.resource.includes(account_id)) substring
-  // match sometimes did (most resource ids never literally contain
-  // the AWS account id string).
-  const acctCritical = stats.critical_alerts;
-  const acctWarning  = stats.warning_alerts;
-
-  // Donut based on aggregated ec2_running -- wedge colours use the
-  // EC2-scoped rollup (instance's own alerts + its attached EBS/ENI
-  // alerts only), NOT acctCritical/acctWarning above, which include
-  // every resource type in the account (S3, Lambda, RDS, ELB...). A
-  // critical S3 alert with zero relationship to any EC2 instance
-  // should never paint an EC2 wedge red. See _get_ec2_instance_health_
-  // by_account() in app/api/live_data.py for how this is computed.
-  // 2026-09-29: the ring is in units of SERVICES -- the same tiles as this
-  // account's Services page -- coloured by firing alerts (worst severity wins).
-  // e.g. 10 services, one with a critical and one with a warning alert -> 80%
-  // green, 10% amber, 10% red. Any resource type counts (EBS, S3, WAF, ELB...),
-  // not just running EC2 instances, which is why an account full of warnings
-  // used to show an all-green ring.
+  // The ring is in units of services (the tiles on the Services page), coloured by firing alerts; worst severity wins.
   const ring = aggregateRing(group.regions);
   const ringHealthy = Math.max(0, ring.total - ring.critical - ring.warning);
 
-  // One chip per service the ring counts (not a fixed EC2/EBS/S3/Lambda four), worst
-  // alert state first -- see utils/serviceChips.js.
-  const chips = buildServiceChips(group.regions);
-  // Freshness of the least recently synced region, with the same thresholds as the
-  // "Regions synced" KPI above.
-  const fresh = syncFreshness(group.regions, now);
-  const freshText = fresh.level === "unknown" ? "Not synced yet" : `Synced ${ageLabel(fresh.ageMs)} ago`;
-
   return (
-    <div className={`account-card ac-${status} ${expanded ? "ac-expanded" : ""}`}>
-      {/* ── Card header — click to expand/collapse ── */}
-      <div
-        style={{ cursor: "pointer" }}
-        onClick={onToggle}
+    <div className={`account-card ac-${status}`}>
+      <div className="acc-name">{group.account_name}</div>
+
+      <div className="acc-body">
+        <HealthRing ring={ring} />
+        {ring.total > 0 ? (
+          <div className="ring-legend">
+            <span className="ring-legend-row"><i className="lg lg-ok" />{ringHealthy} healthy</span>
+            <span className="ring-legend-row"><i className="lg lg-warn" />{ring.warning} warning</span>
+            <span className="ring-legend-row"><i className="lg lg-crit" />{ring.critical} critical</span>
+          </div>
+        ) : (
+          <div className="ring-legend ring-legend-empty">No monitored services yet</div>
+        )}
+      </div>
+
+      <select
+        className="ui-input acc-region-select"
+        aria-label={`Open a region of ${group.account_name}`}
+        value=""
+        onChange={e => {
+          const row = group.regions.find(r => String(r.id) === e.target.value);
+          if (row) onRegionClick(row);
+        }}
       >
-        <div className="acc-card-header">
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div className="acc-name" style={{ marginBottom: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {group.account_name}
-            </div>
-            <div style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-muted)" }}>
-              {group.account_id}
-            </div>
-            <div className={`acc-sync acc-sync-${fresh.level}`}
-                 title={group.regions.length > 1 ? "Time since the least recently synced region" : "Time since this account's last metrics sync"}>
-              <span className="acc-sync-dot" />{freshText}
-            </div>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <StatusPill status={status} />
-            <span className="region-count-badge">
-              {regionCount} region{regionCount !== 1 ? "s" : ""}
-            </span>
-            <span style={{
-              fontSize: 13,
-              color: "var(--text-muted)",
-              transform: expanded ? "rotate(180deg)" : "rotate(0deg)",
-              transition: "transform 0.2s ease",
-              display: "inline-block",
-              lineHeight: 1,
-            }}>▾</span>
-          </div>
-        </div>
-
-        <div style={{ display: "flex", gap: 5, margin: "8px 0", flexWrap: "wrap" }}>
-          <Tag text={group.environment} color="purple" />
-          {group.owner_team && <Tag text={group.owner_team} color="muted" />}
-          {/* Show all unique regions as tags */}
-          {group.regions.map(r => (
-            <Tag key={r.id} text={r.region} color="blue" />
-          ))}
-        </div>
-
-        {(acctCritical > 0 || acctWarning > 0) && (
-          <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-            {acctCritical > 0 && (
-              <span style={{ fontSize: 10, color: "var(--crit-fg)", background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.2)", borderRadius: 4, padding: "1px 6px" }}>
-                ● {acctCritical} critical alert{acctCritical === 1 ? "" : "s"}
-              </span>
-            )}
-            {acctWarning > 0 && (
-              <span style={{ fontSize: 10, color: "var(--warn-fg)", background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.2)", borderRadius: 4, padding: "1px 6px" }}>
-                <AlertTriangleIcon size={12} className="ico-inline" />{acctWarning} warning alert{acctWarning === 1 ? "" : "s"}
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="acc-body">
-          <HealthRing ring={ring} />
-          {ring.total > 0 ? (
-            <div className="ring-legend">
-              <span className="ring-legend-row"><i className="lg lg-ok" />{ringHealthy} healthy</span>
-              <span className="ring-legend-row"><i className="lg lg-warn" />{ring.warning} warning</span>
-              <span className="ring-legend-row"><i className="lg lg-crit" />{ring.critical} critical</span>
-            </div>
-          ) : (
-            <div className="ring-legend ring-legend-empty">No monitored services yet</div>
-          )}
-        </div>
-
-        {chips.length > 0 && (
-          <div className="acc-services">
-            <div className="acc-section-label">Services, alerting first</div>
-            <ServiceChips chips={chips} max={6} onChipClick={c => onServiceClick(c.rowId, c.key)} />
-          </div>
-        )}
-
-        <div className="acc-footer" style={{ borderTop: "1px solid var(--border)", paddingTop: 8, marginTop: 4 }}>
-          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            {expanded ? "▴ Collapse regions" : `▾ View ${regionCount} region${regionCount !== 1 ? "s" : ""}`}
-          </span>
-          {/* One region: the card's own services page. With several regions the link would have to pick one, so each
-              region row below keeps its own "Services →" instead. */}
-          {regionCount === 1 && ring.total > 0 && (
-            <span className="view-link" role="link" tabIndex={0}
-                  onClick={e => { e.stopPropagation(); onRegionClick(group.regions[0]); }}
-                  onKeyDown={e => { if (e.key === "Enter") { e.stopPropagation(); onRegionClick(group.regions[0]); } }}>
-              All {ring.total} services →
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* ── Region drilldown panel ── */}
-      {expanded && (
-        <div style={{
-          marginTop: 12,
-          borderTop: "1px solid var(--border)",
-          paddingTop: 12,
-          display: "flex",
-          flexDirection: "column",
-          gap: 8,
-        }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 2 }}>
-            Regions
-          </div>
-          {group.regions.map(regionRow => (
-            <RegionRow
-              key={regionRow.id}
-              regionRow={regionRow}
-              onClick={() => onRegionClick(regionRow)}
-              onServiceClick={onServiceClick}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Region Row (drilldown) ───────────────────────────────────────────────────
-
-function RegionRow({ regionRow, onClick, onServiceClick }) {
-  const status = regionRow.status || "healthy";
-  const chips = buildServiceChips([regionRow]);
-
-  // Same authoritative per-region counts the backend used to set
-  // regionRow.status -- no more independent (and fragile) re-derivation
-  // of severity from a raw alerts list here.
-  const critical = regionRow.critical_alerts || 0;
-  const warning  = regionRow.warning_alerts  || 0;
-
-  const statusClass = {
-    healthy:  "region-row-healthy",
-    warning:  "region-row-warning",
-    critical: "region-row-critical",
-  }[status] || "region-row-healthy";
-
-  const dotColor = { healthy: "#22c55e", warning: "#f59e0b", critical: "#ef4444" }[status] || "#22c55e";
-
-  return (
-    <div
-      onClick={onClick}
-      className={`region-row ${statusClass}`}
-    >
-      {/* Left group: dot + name + resource chips -- allowed to wrap.
-          Right group (alert badges + delete) is a separate flex item
-          pinned to the end via margin-left:auto on region-row-actions;
-          if the row is too narrow for both, the WHOLE actions group
-          wraps to its own line below instead of the delete button
-          silently losing the fight for space and disappearing off the
-          edge, which is what happened when everything shared one
-          nowrap-by-default flex row. */}
-      <div className="region-row-main">
-        <span style={{
-          width: 8, height: 8, borderRadius: "50%",
-          background: dotColor, flexShrink: 0,
-          boxShadow: `0 0 6px ${dotColor}80`,
-        }} />
-        <span className="region-row-name">
-          {regionRow.region}
-        </span>
-        <ServiceChips className="region-row-chips" compact chips={chips} max={5}
-                      onChipClick={c => onServiceClick(c.rowId, c.key)} />
-      </div>
-
-      <div className="region-row-actions">
-        {critical > 0 && (
-          <span className="region-alert-badge region-alert-critical">● {critical}</span>
-        )}
-        {warning > 0 && (
-          <span className="region-alert-badge region-alert-warning"><AlertTriangleIcon size={11} className="ico-inline" />{warning}</span>
-        )}
-        <span className="region-row-goto">Services →</span>
-      </div>
-    </div>
-  );
-}
-
-/** One chip per service, alerting ones first. Shows the first `max`; "+N more" expands in place.
- *  Every click stops propagation: the card and the region row around the chips are themselves
- *  click targets (expand regions / open the Services page). A chip opens that one service. */
-function ServiceChips({ chips, max, compact = false, className = "", onChipClick }) {
-  const [showAll, setShowAll] = useState(false);
-  if (!chips.length) return null;
-  const shown  = showAll ? chips : chips.slice(0, max);
-  const hidden = chips.length - shown.length;
-  const stop   = fn => e => { e.stopPropagation(); fn(); };
-  return (
-    <div className={`svc-chips${compact ? " svc-chips-sm" : ""} ${className}`.trim()}>
-      {shown.map(c => {
-        const alertText = c.sev === "critical" ? "critical alert firing" : c.sev === "warning" ? "warning alert firing" : "";
-        return (
-          <button key={c.key} type="button" className={`svc-chip svc-${c.sev}`}
-                  title={`${c.label}${c.count != null ? `: ${c.count}` : ""}${alertText ? `, ${alertText}` : ""}. Open ${c.label}`}
-                  aria-label={`${c.label}${c.count != null ? ` ${c.count}` : ""}${alertText ? `, ${alertText}` : ""}`}
-                  onClick={stop(() => onChipClick(c))}>
-            {c.sev !== "none" && <span className="svc-dot" aria-hidden="true" />}
-            <span className="svc-chip-label">{c.label}</span>
-            {c.count != null && <span className="svc-chip-count">{c.count}</span>}
-            {c.sub && <span className="svc-chip-sub">· {c.sub}</span>}
-          </button>
-        );
-      })}
-      {hidden > 0 && (
-        <button type="button" className="svc-chip svc-more" onClick={stop(() => setShowAll(true))}>+{hidden} more ▾</button>
-      )}
-      {showAll && chips.length > max && (
-        <button type="button" className="svc-chip svc-more" onClick={stop(() => setShowAll(false))}>Show less ▴</button>
-      )}
+        <option value="" disabled>Select region</option>
+        {group.regions.map(r => (
+          <option key={r.id} value={r.id}>
+            {r.region}{r.status && r.status !== "healthy" ? ` (${r.status})` : ""}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
@@ -774,16 +549,4 @@ function SummaryTile({ icon, label, value, color, pulse, sub, onClick, hint }) {
 }
 
 /** Slide-over listing exactly what the "Resources Need Attention" tile counts. */
-function StatusPill({ status }) {
-  const m = {
-    healthy:  { label: "Healthy",  cls: "pill-green"  },
-    warning:  { label: "Warning",  cls: "pill-yellow" },
-    critical: { label: "Critical", cls: "pill-red"    },
-  };
-  const { label, cls } = m[status] || m.healthy;
-  return <span className={`status-pill ${cls}`}>{label}</span>;
-}
 
-function Tag({ text, color }) {
-  return text ? <span className={`tag tag-${color || "blue"}`}>{text}</span> : null;
-}
