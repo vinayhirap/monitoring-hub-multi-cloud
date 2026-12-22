@@ -338,13 +338,11 @@ function CostExplorer() {
 
         {d.state === "no_accounts" ? (
           <EmptyState title={`No ${pname} accounts are onboarded yet`} body={`When a ${pname} account is added, its CloudOps polling cost appears here after the next refresh. Nothing to configure on this page.`} />
-        ) : d.groups.length === 0 && !isAws && d.state === "ok" ? (
-          <EmptyState title={`${pname} billed $0.00 for CloudOps polling`}
-                      body={`Between ${d.range.start} and ${d.through_date || d.range.end}, ${pname} reported no charge for CloudOps's metric calls. They are inside the free monthly allowance, so the cost is zero. Amounts are in USD.`} />
         ) : d.groups.length === 0 ? (
           <EmptyState title="No CloudOps polling charges in this selection" body="Change the date range or filters. Days the cloud has not reported yet have no data, and free-tier usage is billed at zero." />
         ) : (
           <>
+            {!isAws && total === 0 && <p className="ac-p" role="status"><strong>{pname} billed $0.00 for CloudOps polling in this range.</strong> The metric calls fall inside the free monthly allowance. Amounts are in USD.</p>}
             <h3 className="ac-h">Cost by {GROUPS.find(g => g.key === d.group_by)?.noun}</h3>
             <StackedBars periods={d.periods} series={series} gran={d.granularity} active={active} onActive={setActive}
                          label={`CloudOps polling cost by ${d.group_by}, ${d.range.start} to ${d.range.end}`} />

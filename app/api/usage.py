@@ -765,6 +765,14 @@ def cost_explorer_report(start: str = Query(None), end: str = Query(None), granu
     rep.update({"state": state, "enabled": cost_explorer.enabled(), "provider": provider, "providers": providers,
                 "provider_name": PROVIDER_NAMES[provider], "accounts": accts, "lookup_cost_usd": lookup_usd,
                 "lookup_requests": lookup_n, "scope_note": scope_note, "notes": notes})
+    if not is_aws and state == "ok" and not rep["groups"] and rep.get("periods"):
+        # Billed zero: draw the same charts with $0 bars rather than an empty page.
+        zeros = [0.0] * len(rep["periods"])
+        rep["groups"] = [{"key": n, "label": n, "total": 0.0, "share_pct": 0.0, "values": list(zeros), "quantity": None,
+                          "unit": None, "accounts": [n], "regions": [], "categories": []} for n in sorted(names.values())] or \
+                        [{"key": "CloudOps polling", "label": "CloudOps polling", "total": 0.0, "share_pct": 0.0, "values": list(zeros),
+                          "quantity": None, "unit": None, "accounts": [], "regions": [], "categories": []}]
+        rep["notes"].insert(0, f"{PROVIDER_NAMES[provider]} billed $0.00 for CloudOps's metric calls in this range. They fall inside the free monthly allowance. Amounts are in USD.")
     if not rep["reconciliation"]["ok"]:
         rep["notes"].append(f"The breakdowns do not add up to the same total (differ by {rep['reconciliation']['max_difference_usd']} USD). Do not rely on them until this is checked.")
     return rep
