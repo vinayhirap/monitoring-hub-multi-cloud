@@ -159,7 +159,7 @@ def build_metric_meta(account_id, provider, service, resource_ids):
         cur.execute(
             f"""SELECT mc.metric_name, mc.service, mc.unit, mc.statistic, mc.description,
                        t.resource_type, t.warning_value, t.critical_value, t.comparison,
-                       t.enabled, t.use_dynamic, t.dynamic_k
+                       t.enabled, t.use_dynamic, t.dynamic_k, t.evaluation_period
                 FROM metric_catalog mc
                 LEFT JOIN thresholds t ON t.metric_id = mc.id AND t.aws_account_id = %s
                 WHERE mc.provider = %s AND mc.service IN ({', '.join(['%s'] * len(services))})
@@ -232,6 +232,8 @@ def build_metric_meta(account_id, provider, service, resource_ids):
                     "warning": None if w is None else round(w * sc, 6),
                     "critical": None if c is None else round(c * sc, 6),
                     "comparison": r["comparison"], "mode": mode,
+                    # Consecutive 5-min checks the evaluator needs before it raises an alert (anomaly lines: at least 3).
+                    "cycles": max(-(-(r.get("evaluation_period") or 5) // 5), 3 if mode == "anomaly" else 1),
                     "static_warning": round(float(r["warning_value"]) * sc, 6),
                     "static_critical": round(float(r["critical_value"]) * sc, 6),
                 }

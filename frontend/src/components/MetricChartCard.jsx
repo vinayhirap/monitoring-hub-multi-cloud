@@ -162,7 +162,9 @@ export default function MetricChartCard({
   const st = seriesStats(pts);
   const fr = freshness(lastT, Date.now(), meta?.period_seconds, meta?.poll_seconds, meta?.stale_after_seconds, !!meta?.sparse,
     meta?.last_collected_ts ? meta.last_collected_ts * 1000 : null);
-  const breach = breachState(latest, warnLine, critLine, th?.comparison || ">");
+  const rawBreach = breachState(latest, warnLine, critLine, th?.comparison || ">");
+  const breach = th?.mode === "anomaly" && rawBreach === "critical" ? "warning" : rawBreach;   // anomaly lines never exceed warning
+  const cycles = th?.cycles || 1;
   const frLabel = { fresh: "fresh", late: "late", stale: "stale", unknown: "last point", idle: "up to date", none: "no data" }[fr.state];
 
   const end = Math.max(Date.now(), lastT || 0);
@@ -194,7 +196,7 @@ export default function MetricChartCard({
       )}
       {badges}
       <div className="mc-stats" aria-label="Metric summary">
-        {breach && breach !== "ok" && <span className={`mc-pill mc-b-${breach}`} title="Latest value against the configured threshold">{breach === "critical" ? "At critical" : "At warning"}</span>}
+        {breach && breach !== "ok" && <span className={`mc-pill mc-b-${breach}`} title={cycles > 1 ? `Latest value is beyond the threshold. An alert is raised only if it stays there for ${cycles} consecutive 5-minute checks.` : "Latest value against the configured threshold"}>{(breach === "critical" ? "Above critical" : "Above warning") + (cycles > 1 ? " · confirming" : "")}</span>}
         {st?.trend && (
           <span className={`mc-pill mc-tr-${st.trend.dir}`} title={`Newest quarter of the window vs oldest quarter: ${st.trend.pct >= 0 ? "+" : ""}${st.trend.pct.toFixed(0)}%`}>
             {st.trend.dir === "up" ? "▲" : st.trend.dir === "down" ? "▼" : "▬"} {st.trend.dir === "flat" ? "steady" : `${st.trend.pct >= 0 ? "+" : ""}${st.trend.pct.toFixed(0)}%`}
