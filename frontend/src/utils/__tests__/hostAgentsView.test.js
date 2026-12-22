@@ -68,19 +68,19 @@ test("buildConfigPatch only sends what was chosen", () => {
 });
 
 test("buildKeyRequest validates like the server", () => {
-  assert.deepEqual(buildKeyRequest({ accountId: "10", label: " web fleet ", maxUses: "5", expiresHours: "24" }),
+  assert.deepEqual(buildKeyRequest({ os: "linux", accountId: "10", label: " web fleet ", maxUses: "5", expiresHours: "24" }),
     { body: { aws_account_id: 10, max_uses: 5, expires_in_hours: 24, label: "web fleet" } });
-  assert.deepEqual(buildKeyRequest({ accountId: "10", label: "", maxUses: 1, expiresHours: 1 }),
+  assert.deepEqual(buildKeyRequest({ os: "linux", accountId: "10", label: "", maxUses: 1, expiresHours: 1 }),
     { body: { aws_account_id: 10, max_uses: 1, expires_in_hours: 1 } });
-  assert.ok(buildKeyRequest({ accountId: "", maxUses: 1, expiresHours: 1 }).error);
-  assert.ok(buildKeyRequest({ accountId: "1", maxUses: 0, expiresHours: 1 }).error);
-  assert.ok(buildKeyRequest({ accountId: "1", maxUses: 1001, expiresHours: 1 }).error);
-  assert.ok(buildKeyRequest({ accountId: "1", maxUses: 1, expiresHours: 8761 }).error);
-  assert.ok(buildKeyRequest({ accountId: "1", label: "x".repeat(101), maxUses: 1, expiresHours: 1 }).error);
+  assert.ok(buildKeyRequest({ os: "linux", accountId: "", maxUses: 1, expiresHours: 1 }).error);
+  assert.ok(buildKeyRequest({ os: "linux", accountId: "1", maxUses: 0, expiresHours: 1 }).error);
+  assert.ok(buildKeyRequest({ os: "linux", accountId: "1", maxUses: 1001, expiresHours: 1 }).error);
+  assert.ok(buildKeyRequest({ os: "linux", accountId: "1", maxUses: 1, expiresHours: 8761 }).error);
+  assert.ok(buildKeyRequest({ os: "linux", accountId: "1", label: "x".repeat(101), maxUses: 1, expiresHours: 1 }).error);
 });
 
 test("buildInstallCommand: matches agent/install.sh (env var name, --base-url, --url, no pipe to sh)", () => {
-  const r = buildInstallCommand({ hubUrl: "https://hub.example/", key: "cak_a'b" });
+  const r = buildInstallCommand({ os: "linux", hubUrl: "https://hub.example/", key: "cak_a'b" });
   assert.equal(r.ready, true);
   assert.ok(r.command.includes(`BASE='https://hub.example${DOWNLOAD_PATH}'`));
   assert.ok(r.command.includes("/manifest.json"));
@@ -92,7 +92,23 @@ test("buildInstallCommand: matches agent/install.sh (env var name, --base-url, -
 });
 
 test("buildInstallCommand: plain-http hub (DEV) adds --insecure-dev", () => {
-  assert.ok(buildInstallCommand({ hubUrl: "http://10.0.0.1:8000", key: "cak_x" }).command.endsWith("--insecure-dev"));
+  assert.ok(buildInstallCommand({ os: "linux", hubUrl: "http://10.0.0.1:8000", key: "cak_x" }).command.endsWith("--insecure-dev"));
+});
+
+test("buildKeyRequest: the OS is required and is not sent to the server", () => {
+  const form = { accountId: "1", maxUses: 1, expiresHours: 1 };
+  assert.ok(buildKeyRequest(form).error);
+  assert.ok(buildKeyRequest({ ...form, os: "solaris" }).error);
+  assert.equal("os" in buildKeyRequest({ ...form, os: "windows" }).body, false);
+});
+
+test("buildInstallCommand: macOS and Windows use their own installers", () => {
+  const mac = buildInstallCommand({ os: "macos", hubUrl: "https://hub.example", key: "cak_x" }).command;
+  assert.ok(mac.includes('bash install-macos.sh --base-url "$BASE/$V"'));
+  const win = buildInstallCommand({ os: "windows", hubUrl: "http://hub.example", key: "cak_a'b" }).command;
+  assert.ok(win.includes('"$base/$v/install.ps1"') && win.includes("-InsecureDev"));
+  assert.ok(win.includes("$env:CLOUDOPS_AGENT_ENROLL_KEY = 'cak_a''b'"));
+  assert.ok(!win.includes("-Key "), "key stays out of the process arguments");
 });
 
 test("firingAlertsForHost matches exact resource only and only firing", () => {

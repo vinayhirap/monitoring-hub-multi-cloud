@@ -3,8 +3,8 @@
 # NEVER on the hub: the signing key must not live on a server that serves the files.
 #
 #   scripts/host_agent_release.sh stage  <version> <binaries_dir> <signing_key.pem> [out_dir]
-#       <binaries_dir> holds cloudops-agent-<os>-<arch> files (and optionally install.sh). Writes
-#       <out_dir>/<version>/{binaries, install.sh, SHA256SUMS, SHA256SUMS.sig} and <out_dir>/manifest.json(+.sig).
+#       <binaries_dir> holds cloudops-agent-<os>-<arch> files (and optionally install.sh, install-macos.sh, install.ps1). Writes
+#       <out_dir>/<version>/{binaries, installers, SHA256SUMS, SHA256SUMS.sig} and <out_dir>/manifest.json(+.sig).
 #   scripts/host_agent_release.sh verify <version> <release.pub> [out_dir]
 #       re-checks the signatures and every checksum in a staged release.
 #
@@ -28,8 +28,13 @@ case "$cmd" in
     bins=("$src"/cloudops-agent-*-*)
     [ ${#bins[@]} -gt 0 ] || die "no cloudops-agent-<os>-<arch> binaries in $src"
     mkdir -p "$dir"; cp "${bins[@]}" "$dir/"
-    [ -f "$src/install.sh" ] && cp "$src/install.sh" "$dir/"
-    ( cd "$dir" && sha256sum cloudops-agent-*-* $( [ -f install.sh ] && echo install.sh ) | sort -k2 > SHA256SUMS )
+    # One installer per OS: the Add host dialog downloads the one for the chosen OS.
+    scripts=()
+    for f in install.sh install-macos.sh install.ps1; do
+      if [ -f "$src/$f" ]; then cp "$src/$f" "$dir/"; scripts+=("$f")
+      else echo "warning: $f not in $src; its install command will get a 404" >&2; fi
+    done
+    ( cd "$dir" && sha256sum cloudops-agent-*-* ${scripts[@]+"${scripts[@]}"} | sort -k2 > SHA256SUMS )
     openssl pkeyutl -sign -rawin -inkey "$key" -in "$dir/SHA256SUMS" -out "$dir/SHA256SUMS.sig"
     # manifest.json: what the agent polls. Only ever points at a version whose SHA256SUMS is signed above.
     { printf '{"latest":"%s","min_version":"%s","released_at":"%s","sha256sums":"%s/SHA256SUMS"}\n' \

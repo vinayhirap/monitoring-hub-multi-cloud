@@ -132,7 +132,9 @@ export function buildConfigPatch({ intervalText, servicesText, clearServices }, 
 }
 
 /** Enrollment-key form -> POST body, validated like the server (max_uses 1..1000, expires 1..8760 h). */
-export function buildKeyRequest({ accountId, label, maxUses, expiresHours }) {
+export function buildKeyRequest({ os, accountId, label, maxUses, expiresHours }) {
+  // The OS only picks the install command shown afterwards; it is not sent to the server (the key works on any OS).
+  if (!HOST_OS_OPTIONS.some(o => o.value === os)) return { error: "Choose the operating system." };
   const aws_account_id = Number(accountId);
   if (!Number.isInteger(aws_account_id) || aws_account_id < 1) return { error: "Choose an account." };
   const uses = Number(maxUses), hours = Number(expiresHours);
@@ -147,23 +149,51 @@ export function buildKeyRequest({ accountId, label, maxUses, expiresHours }) {
   return { body };
 }
 
+export const HOST_OS_OPTIONS = [
+  { value: "linux", label: "Linux", runHint: "Linux with systemd. Run in a shell as a user who can use sudo." },
+  { value: "macos", label: "macOS", runHint: "Intel or Apple Silicon. Run in Terminal as a user who can use sudo." },
+  { value: "windows", label: "Windows", runHint: "Windows Server 2016 / Windows 10 or newer. Run in PowerShell opened as Administrator." },
+];
+
 /**
- * Linux install command, matching agent/install.sh exactly:
- *   - the enrollment key goes in CLOUDOPS_AGENT_ENROLL_KEY (kept out of `ps`), the hub in --url;
- *   - install.sh needs --base-url pointing at the version folder that holds the binary and SHA256SUMS;
+ * Install command for the chosen OS, matching agent/install.sh, install-macos.sh and install.ps1 exactly:
+ *   - the enrollment key goes in CLOUDOPS_AGENT_ENROLL_KEY (kept out of the process list), the hub in --url / -Url;
+ *   - the installer needs --base-url / -BaseUrl pointing at the version folder that holds the binary and SHA256SUMS;
  *   - the version folder is read from the hub's manifest.json ("latest"), so the command never goes stale;
  *   - the script is downloaded first and run second (not piped to a shell), so it can be read before it runs.
- * A plain-http hub (DEV only) adds --insecure-dev, which the installer and agent otherwise refuse.
+ * A plain-http hub (DEV only) adds --insecure-dev / -InsecureDev, which the installer and agent otherwise refuse.
  */
-export function buildInstallCommand({ hubUrl, key }) {
-  const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
+export function buildInstallCommand({ os, hubUrl, key }) {
   const hub = String(hubUrl || "").replace(/\/+$/, "");
-  const insecure = /^http:\/\//i.test(hub) ? " --insecure-dev" : "";
+  const insecure = /^http:\/\//i.test(hub);
+
+  if (os === "windows") {
+    const q = s => `'${String(s).replace(/'/g, "''")}'`;
+    // One script block, so a failed download stops everything after it even when the lines are pasted into a console.
+    const lines = [
+      `& {`,
+      `  $ErrorActionPreference = 'Stop'`,
+      `  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12`,
+      `  $base = ${q(hub + DOWNLOAD_PATH)}`,
+      `  $v = (Invoke-RestMethod -UseBasicParsing "$base/manifest.json").latest`,
+      `  $script = Join-Path $env:TEMP 'cloudops-install.ps1'`,
+      `  Invoke-WebRequest -UseBasicParsing "$base/$v/install.ps1" -OutFile $script`,
+      `  $env:CLOUDOPS_AGENT_ENROLL_KEY = ${q(key)}`,
+      `  powershell -NoProfile -ExecutionPolicy Bypass -File $script -BaseUrl "$base/$v" -Url ${q(hub)}${insecure ? " -InsecureDev" : ""}`,
+      `  Remove-Item Env:\\CLOUDOPS_AGENT_ENROLL_KEY`,
+      `}`,
+    ];
+    return { ready: true, command: lines.join("\n") };
+  }
+
+  if (os !== "linux" && os !== "macos") return { ready: false, command: "" };
+  const script = os === "macos" ? "install-macos.sh" : "install.sh";
+  const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
   const lines = [
     `BASE=${q(hub + DOWNLOAD_PATH)}`,
     `V=$(curl -fsSL "$BASE/manifest.json" | sed -n 's/.*"latest": *"\\([^"]*\\)".*/\\1/p') && \\`,
-    `curl -fsSLO "$BASE/$V/install.sh" && \\`,
-    `sudo CLOUDOPS_AGENT_ENROLL_KEY=${q(key)} bash install.sh --base-url "$BASE/$V" --url ${q(hub)}${insecure}`,
+    `curl -fsSLO "$BASE/$V/${script}" && \\`,
+    `sudo CLOUDOPS_AGENT_ENROLL_KEY=${q(key)} bash ${script} --base-url "$BASE/$V" --url ${q(hub)}${insecure ? " --insecure-dev" : ""}`,
   ];
   return { ready: true, command: lines.join("\n") };
 }

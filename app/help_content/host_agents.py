@@ -80,28 +80,20 @@ def host_agents():
         h("Adding a server (administrators)"),
         ul([
             "Open Infrastructure, then Host Agents, then click Add host.",
+            "Choose the server's operating system (Linux, macOS or Windows). It decides which install command you get.",
             "Choose the account the server belongs to. Optionally add a label such as web fleet.",
             "Max uses is how many servers may register with this key (1 to 1000). Expires after is how long the key stays "
             "valid, in hours (1 to 8760). Use the smallest numbers that fit: one key per batch of servers.",
             "Click Create key. Copy the key and the install command now, because the key cannot be shown again. "
             "The window cannot be closed by accident until you confirm you saved it.",
-            "Run the install command on the server. Linux with systemd is what the command is written for; it needs a "
-            "user who can use sudo.",
+            "Run the install command on the server. Linux (systemd) and macOS need a user who can use sudo; Windows "
+            "needs PowerShell opened as Administrator.",
             "Wait a minute or two and press Refresh. The server appears as Online. The page also refreshes by itself "
             "every 30 seconds.",
         ], ordered=True),
         note("The install command downloads the agent from this hub. An administrator must have published an agent release "
              "on the hub first; if the download fails with 404, ask your administrator. If the hub is plain http "
              "(test setups only), the command adds --insecure-dev. Never use that on a real network.", tone="warn"),
-
-        h("macOS and Windows"),
-        p("Use the installer for your system from the same release folder. Replace the hub name and key; the folder is "
-          "the version number your administrator published."),
-        code("# macOS (Terminal)\n"
-             "sudo ./install-macos.sh --base-url https://<hub>/dl/host-agent/<version> --url https://<hub> --key cak_...\n"
-             "\n"
-             "# Windows (PowerShell opened as Administrator)\n"
-             ".\\install.ps1 -BaseUrl https://<hub>/dl/host-agent/<version> -Url https://<hub> -Key cak_..."),
 
         h("Looking at your servers"),
         ul([

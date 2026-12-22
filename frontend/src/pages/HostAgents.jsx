@@ -20,7 +20,7 @@ import {
 } from "../api/hostAgents";
 import {
   STATE_LABEL, STATE_TONE, KEY_STATUS_TONE, INTERVAL_MIN, INTERVAL_MAX, stateOf, stateCounts, accountOptions,
-  filterHosts, relativeTime, utcStamp, buildConfigPatch, buildKeyRequest, buildInstallCommand,
+  filterHosts, relativeTime, utcStamp, buildConfigPatch, buildKeyRequest, buildInstallCommand, HOST_OS_OPTIONS,
   firingAlertsForHost, mergeAlertLists, hostUptimeText,
   serviceRows, serviceSummaryText, serviceWorstTone, servicesNote, configFormDefaults, currentConfigOf,
   inventoryRows, inventoryEmptyText, inventoryScanText, mergeWatchList, checkManualService,
@@ -103,10 +103,10 @@ function CopyButton({ text, label }) {
 function AddHostDialog({ onClose, onCreated, defaultAccountId }) {
   const [accounts, setAccounts] = useState(null);
   const [accountsError, setAccountsError] = useState(null);
-  const [form, setForm] = useState({ accountId: defaultAccountId ? String(defaultAccountId) : "", label: "", maxUses: "1", expiresHours: "24" });
+  const [form, setForm] = useState({ os: "", accountId: defaultAccountId ? String(defaultAccountId) : "", label: "", maxUses: "1", expiresHours: "24" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [created, setCreated] = useState(null);   // { key, id, account } -- the ONLY place the key is held
+  const [created, setCreated] = useState(null);   // { key, id, os, account } -- the ONLY place the key is held
 
   useEffect(() => {
     let live = true;
@@ -125,7 +125,7 @@ function AddHostDialog({ onClose, onCreated, defaultAccountId }) {
     try {
       const r = await createEnrollmentKey(body);
       const acct = (accounts || []).find(a => String(a.id) === String(body.aws_account_id));
-      setCreated({ key: r.key, id: r.id, account: acct?.account_name || `Account ${body.aws_account_id}` });
+      setCreated({ key: r.key, id: r.id, os: form.os, account: acct?.account_name || `Account ${body.aws_account_id}` });
       onCreated?.();
     } catch (err) {
       setError(errText(err));
@@ -135,7 +135,8 @@ function AddHostDialog({ onClose, onCreated, defaultAccountId }) {
   };
 
   if (created) {
-    const cmd = buildInstallCommand({ hubUrl: window.location.origin, key: created.key });
+    const os = HOST_OS_OPTIONS.find(o => o.value === created.os);
+    const cmd = buildInstallCommand({ os: created.os, hubUrl: window.location.origin, key: created.key });
     return (
       <Modal title="Enrollment key created" onClose={onClose} locked wide>
         <div className="ha-warn" role="alert">
@@ -148,10 +149,10 @@ function AddHostDialog({ onClose, onCreated, defaultAccountId }) {
         </Field>
         <CopyButton text={created.key} label="Copy key" />
         <div className="ha-field">
-          <span className="ha-label">Install command (run on the server)</span>
+          <span className="ha-label">{os.label} install command (run on the server)</span>
           <p className="ha-hint">
-            Linux with systemd, run by a user who can use <code>sudo</code>. The installer and agent are downloaded from this hub
-            and checked against their SHA-256 sums before anything is installed. macOS and Windows: see Help, “Host agents”.
+            {os.runHint} The installer and agent are downloaded from this hub, and the agent is checked against its
+            SHA-256 sum before it is installed.
           </p>
           <pre className="ha-code" tabIndex={0} aria-label="Install command">{cmd.command}</pre>
           <p className="ha-hint">The command contains the key: do not paste it into tickets or chat.</p>
@@ -168,6 +169,14 @@ function AddHostDialog({ onClose, onCreated, defaultAccountId }) {
     <Modal title="Add host" onClose={onClose}>
       <form onSubmit={submit} className="ha-form">
         <p className="ha-hint">Creates a one-time enrollment key. The key lets a server install the agent and register itself in the chosen account.</p>
+        <Field label="Operating system" hint="Decides which install command you get after the key is created.">
+          {id => (
+            <select id={id} className="ui-input ha-full" value={form.os} onChange={set("os")} required>
+              <option value="">Choose an operating system</option>
+              {HOST_OS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          )}
+        </Field>
         <Field label="Account">
           {id => (
             <select id={id} className="ui-input ha-full" value={form.accountId} onChange={set("accountId")} required disabled={!accounts}>
