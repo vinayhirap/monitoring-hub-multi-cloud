@@ -376,6 +376,36 @@ def _sync_states(cred, sub_id, account_id):
         cur.close(); conn.close()
 
 
+def _prune_unseen(cursor, account_id, run_start, ok_types, rg_ok, failed_types):
+    """Remove resources Azure no longer reports (deleted in the portal). Safety rules:
+    only types whose listing succeeded this run are touched, and a run that would wipe every
+    resource of the account is skipped (more likely a permission or API fault than a clean-up).
+    Metric history cascades; open alerts resolve themselves because the resource row is gone."""
+    cursor.execute("SELECT COUNT(*) FROM resources WHERE aws_account_id = %s", (account_id,))
+    existing = cursor.fetchone()[0]
+    where, params = "aws_account_id = %s AND last_seen_at < %s", [account_id, run_start]
+    if rg_ok:   # the full Resource Graph sweep also completed: every type is covered except those that failed
+        if failed_types:
+            where += " AND resource_type NOT IN (" + ",".join(["%s"] * len(failed_types)) + ")"
+            params += list(failed_types)
+    elif ok_types:
+        where += " AND resource_type IN (" + ",".join(["%s"] * len(ok_types)) + ")"
+        params += list(ok_types)
+    else:
+        return 0
+    cursor.execute(f"SELECT resource_type, name FROM resources WHERE {where}", params)
+    gone = cursor.fetchall()
+    if not gone:
+        return 0
+    if existing > 1 and len(gone) >= existing:
+        logger.warning(f"[azure prune] account={account_id}: all {existing} resources look gone; skipping as a safety stop")
+        return 0
+    cursor.execute(f"DELETE FROM resources WHERE {where}", params)
+    logger.info(f"[azure prune] account={account_id}: removed {len(gone)} deleted resource(s): "
+                + ", ".join(f"{t}/{n}" for t, n in gone))
+    return len(gone)
+
+
 def discover_account_resources(account: dict, secret: str) -> dict:
     """Run discovery for a single Azure account. Returns a per-type count."""
     cred = _credential(account, secret)
@@ -435,11 +465,23 @@ def discover_account_resources(account: dict, secret: str) -> dict:
         return out["matched"]
 
     try:
+        cursor.execute("SELECT NOW()")
+        run_start = cursor.fetchone()[0]
+        ok_types, failed_types = [], []
         for key, fn in steps:
             try:
                 counts[key] = fn()
+                ok_types.append(key)
             except Exception as e:
+                failed_types.append(key)
                 logger.warning(f"Azure {key} discovery failed for {account.get('account_name')}: {e}")
+        rg_ok = "extended_via_resource_graph" in ok_types
+        typed_ok = [k for k in ok_types if k != "extended_via_resource_graph"]
+        typed_failed = [k for k in failed_types if k != "extended_via_resource_graph"]
+        try:
+            _prune_unseen(cursor, account["id"], run_start, typed_ok, rg_ok, typed_failed)
+        except Exception as e:
+            logger.warning(f"[azure prune] account={account['id']} failed: {e}")
         conn.commit()
     except Exception:
         conn.rollback()
