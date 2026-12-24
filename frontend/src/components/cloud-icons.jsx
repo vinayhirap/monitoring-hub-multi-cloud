@@ -281,7 +281,17 @@ export function AzureServiceIcon({ service, size = 32, color = AZURE_BLUE, style
 }
 
 // ── Unified dispatcher ───────────────────────────────────────────
+function ServerIcon({ size, style }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" style={style} aria-hidden="true">
+      <rect x="3" y="4" width="18" height="7" rx="1.5" /><rect x="3" y="13" width="18" height="7" rx="1.5" />
+      <path d="M7 7.5h.01M7 16.5h.01" strokeLinecap="round" strokeWidth="2.6" />
+    </svg>
+  );
+}
+
 export function CloudServiceIcon({ provider = "aws", service, size = 32, style }) {
+  if (provider === "onprem") return <ServerIcon size={size} style={style} />;
   if (provider === "gcp")   return <GcpServiceIcon service={service} size={size} style={style} />;
   if (provider === "azure") return <AzureServiceIcon service={service} size={size} style={style} />;
   return <AwsServiceIcon service={service} size={size} style={style} />;

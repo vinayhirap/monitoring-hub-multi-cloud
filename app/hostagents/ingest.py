@@ -394,7 +394,32 @@ def _write_inventory(cur, agent, clean):
 
 # ── after commit (best effort, never fails the request) ──────────────────
 
+SQL_TOUCH_ONPREM = (
+    "UPDATE aws_accounts SET last_synced_at = NOW() WHERE id = %s AND provider = 'onprem' "
+    "AND (last_synced_at IS NULL OR last_synced_at < NOW() - INTERVAL 60 SECOND)")
+
+
+def _mark_project_synced(account_id):
+    """On-prem has no collector: an agent report IS the sync. Own short transaction so the ingest write set
+    (and its lock order) is unchanged. Never fails the request."""
+    try:
+        conn = get_connection()
+        try:
+            cur = conn.cursor()
+            try:
+                cur.execute(SQL_TOUCH_ONPREM, (account_id,))
+                conn.commit()
+            finally:
+                cur.close()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("host agent project sync stamp failed: %s", e)
+
+
 def _after_commit(agent, clean, result, request):
+    if agent.get("provider") == "onprem":
+        _mark_project_synced(agent["aws_account_id"])
     for action, detail in result.get("events", []):
         try:
             from app.audit import write_audit

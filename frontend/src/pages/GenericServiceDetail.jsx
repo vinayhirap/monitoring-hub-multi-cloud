@@ -135,7 +135,7 @@ function MetricChart({ title, unit, description, data, color, warningThreshold, 
            warningThreshold={warningThreshold} criticalThreshold={criticalThreshold} timeRange={timeRangeLabel} />;
 }
 
-function ResourceRow({ r, isLast, accountId, service, timeRange, timeRangeLabel, thresholdMap, autoExpand, alertInfo, health, refreshMs, refreshTick, statOverride, onLoaded, ResourcePanel }) {
+function ResourceRow({ r, isLast, accountId, service, timeRange, timeRangeLabel, thresholdMap, autoExpand, alertInfo, health, refreshMs, refreshTick, statOverride, onLoaded, ResourcePanel, hasConsole }) {
   const { ianaName } = useTimezone();
   const [expanded, setExpanded] = useState(false);
   const [metrics, setMetrics] = useState(null);
@@ -258,14 +258,14 @@ function ResourceRow({ r, isLast, accountId, service, timeRange, timeRangeLabel,
           {formatStamp(r.created_at, ianaName, zoneLabel(ianaName))}
         </td>
         <td style={{ padding: "10px 14px", textAlign: "right" }}>
-          <button
+          {hasConsole && <button
             className="btn-icon-console"
             onClick={openConsole}
             disabled={consoleLoading}
             title="Open this resource in the cloud console (you'll sign in with your own credentials)"
           >
             <ExternalLinkIcon size={13} />
-          </button>
+          </button>}
         </td>
       </tr>
       {expanded && (
@@ -483,9 +483,9 @@ export default function GenericServiceDetail({ accountId, service, label, Resour
         </div>
         <div className="detail-header-right">
           <button className="btn-back" onClick={() => navigate(`/accounts/${accountId}/services`)}><ArrowLeftIcon size={13} /> Back</button>
-          <button className="btn-aws" onClick={openInConsole} disabled={consoleLoading}>
+          {provider === "onprem" ? null : <button className="btn-aws" onClick={openInConsole} disabled={consoleLoading}>
             <ExternalLinkIcon size={13} /> {consoleLoading ? "Opening…" : "Open in cloud console"}
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -577,6 +577,7 @@ export default function GenericServiceDetail({ accountId, service, label, Resour
             <tbody>
               {visible.map((r, i) => (
                 <ResourceRow
+                  hasConsole={provider !== "onprem"}
                   key={r.resource_id || i}
                   r={r}
                   isLast={i === visible.length - 1}

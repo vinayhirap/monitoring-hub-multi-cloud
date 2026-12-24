@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import MetricSelector from "../components/MetricSelector";
 import { getMetricCatalog, testAzureCredentials, testGcpCredentials, testRole } from "../api/api";
 import "./AccountOnboarding.css";
+import OnPremOnboarding from "./OnPremOnboarding";
 
 import { XIcon } from "../components/icons";
 const BASE = "";
@@ -71,6 +72,7 @@ const PROVIDER_TABS = [
   { id: "aws",   label: "AWS" },
   { id: "azure", label: "Azure" },
   { id: "gcp",   label: "GCP" },
+  { id: "onprem", label: "On-Prem" },
 ];
 
 const PROVIDER_REGIONS = { aws: AWS_REGIONS, azure: AZURE_LOCATIONS, gcp: GCP_REGIONS };
@@ -149,7 +151,26 @@ async function refreshQueue(setQueue) {
 }
 
 export default function AccountOnboarding() {
-  const [provider, setProvider] = useState("aws");
+  const [tab, setTab] = useState("aws");
+  return tab === "onprem"
+    ? <OnPremOnboarding tabs={<ProviderTabs active={tab} onPick={setTab} />} />
+    : <CloudOnboarding provider={tab} setProvider={setTab} />;
+}
+
+function ProviderTabs({ active, onPick }) {
+  return (
+    <div className="ob-provider-tabs">
+      {PROVIDER_TABS.map(t => (
+        <button type="button" key={t.id} aria-pressed={active === t.id}
+          className={`ob-provider-tab ${active === t.id ? "ob-provider-tab-active" : ""}`} onClick={() => onPick(t.id)}>
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function CloudOnboarding({ provider, setProvider: pickTab }) {
   const [form,    setForm]    = useState(INITIAL_FORM);
   const [errors,  setErrors]  = useState({});
   const [queue,   setQueue]   = useState([]);
@@ -212,7 +233,7 @@ export default function AccountOnboarding() {
   }, [catalog]);
 
   function setProviderTab(p) {
-    setProvider(p);
+    pickTab(p);
     setErrors({});
     setApiErr(null);
     setTestStatus(null);
@@ -464,18 +485,7 @@ export default function AccountOnboarding() {
   return (
     <div className="onboard-page">
       <div className="onboard-main">
-        <div className="ob-provider-tabs">
-          {PROVIDER_TABS.map(t => (
-            <button
-              type="button"
-              key={t.id}
-              className={`ob-provider-tab ${provider === t.id ? "ob-provider-tab-active" : ""}`}
-              onClick={() => setProviderTab(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <ProviderTabs active={provider} onPick={setProviderTab} />
 
         <div className="onboard-hero">
           <h1>Onboard <span className="hl">{heroLabel} Account</span></h1>

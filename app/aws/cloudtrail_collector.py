@@ -125,7 +125,7 @@ def poll_cloud_events() -> int:
             SELECT id, account_name, account_id, role_arn, auth_mode,
                    external_id, default_region
             FROM aws_accounts
-            WHERE status = 'active'
+            WHERE status = 'active' AND provider = 'aws'
         """)
         accounts = cursor.fetchall()
 

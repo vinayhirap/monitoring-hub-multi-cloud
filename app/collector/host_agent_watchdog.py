@@ -186,13 +186,11 @@ def _instance_info(cursor, host):
 def _environment(row):
     """Same rule as alert_evaluator: classified environment when ENV_AWARE_CLASSIFICATION is on, else the tag (default prod)."""
     import json
-    from app.environment_classifier import flag_enabled, resolve_environment, IGNORE, UNKNOWN
+    from app.environment_classifier import flag_enabled, resolve_environment
     if flag_enabled():
         env = row.get("env_resolved")
         if not env:
             env = resolve_environment(tags=row.get("tags"), resource_id=row.get("resource_id")).env
-        if env == IGNORE:
-            env = UNKNOWN
         return str(env)[:ENVIRONMENT_MAX_LEN]
     try:
         tags = json.loads(row.get("tags") or "{}")

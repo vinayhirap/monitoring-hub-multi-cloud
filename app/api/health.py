@@ -76,6 +76,8 @@ def _collector_freshness():
                            MAX(TIMESTAMPDIFF(SECOND, last_synced_at, NOW())) AS oldest_age_s,
                            SUM(TIMESTAMPDIFF(SECOND, last_synced_at, NOW()) > %s) AS stale_accounts
                     FROM aws_accounts WHERE status = 'active'
+                      AND (provider <> 'onprem' OR EXISTS (SELECT 1 FROM host_agents h
+                           WHERE h.aws_account_id = aws_accounts.id AND h.status = 'active'))
                 """, (STALE_AFTER_SECONDS,))
                 row = cur.fetchone() or {}
             finally:

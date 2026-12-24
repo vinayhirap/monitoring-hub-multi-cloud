@@ -390,3 +390,5 @@
 /* Account card: name, ring, region picker */
 .account-card .acc-name { overflow-wrap:anywhere; }
 .acc-region-select { width:100%; cursor:pointer; }
+
+.acc-cloud { margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--text-muted); }

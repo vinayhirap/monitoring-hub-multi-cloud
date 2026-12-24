@@ -154,3 +154,7 @@ html .page-frame h1:not(.ui-h1) .hl, html .page-frame h1:not(.ui-h1) .accent { c
 .skip-link { position: absolute; left: 8px; top: -56px; z-index: 9999; background: var(--brand); color: #fff; padding: 8px 14px; border-radius: 6px; font-weight: 600; text-decoration: none; }
 .skip-link:focus { top: 8px; outline: 2px solid #fff; outline-offset: 2px; }
 .main-content:focus { outline: none; }
+
+/* scope picker: one block per cloud */
+.scope-cloud + .scope-cloud { border-top: 1px solid var(--line-3); margin-top: 6px; padding-top: 6px; }
+.scope-cloud-name { width: 100%; font-weight: 700; }

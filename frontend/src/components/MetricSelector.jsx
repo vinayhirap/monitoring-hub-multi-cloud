@@ -5,7 +5,7 @@ import "./MetricSelector.css";
 import { CloudServiceIcon } from "./cloud-icons";
 
 import { SearchIcon } from "./icons";
-const PROVIDER_LABEL = { aws: "AWS", gcp: "GCP", azure: "Azure" };
+const PROVIDER_LABEL = { aws: "AWS", gcp: "GCP", azure: "Azure", onprem: "On-Prem" };
 // Exported so ServiceList.jsx's Services page can group its tiles into
 // the same Core/Extended/Directory sections, with the same labels/hints,
 // as this selector -- one source of truth for that copy instead of two

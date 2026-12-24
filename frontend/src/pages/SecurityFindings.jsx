@@ -39,7 +39,7 @@ const CHECK_LABELS = {
   gcp_gcs_bucket_public: "Public GCS bucket",
 };
 
-const PROVIDER_LABELS = { aws: "AWS", azure: "Azure", gcp: "GCP" };
+const PROVIDER_LABELS = { aws: "AWS", azure: "Azure", gcp: "GCP", onprem: "On-Prem" };
 
 function SeverityBadge({ severity }) {
   return <span className={`sec-sev sec-sev-${severity.toLowerCase()}`}>● {severity}</span>;

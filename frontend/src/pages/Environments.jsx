@@ -19,7 +19,7 @@ import "./Environments.css";
 const PAGE = 50;
 const REFRESH_MS = 60000;
 const QUICK_GROUPS = 6;
-const PROVIDER_LABEL = { aws: "AWS", azure: "Azure", gcp: "GCP" };
+const PROVIDER_LABEL = { aws: "AWS", azure: "Azure", gcp: "GCP", onprem: "On-Prem" };
 // the tags CloudOps can use (server-side ESSENTIAL_TAGS); cost tags are deliberately not asked for
 const CLOUDOPS_TAGS = [
   ["Environment", "decides alert strength and polling (required)"],

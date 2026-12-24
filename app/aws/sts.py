@@ -203,6 +203,9 @@ def get_boto3_session(account: dict):
     directly so static-key accounts work everywhere AssumeRole accounts
     already do, without each call site re-implementing the branch.
     """
+    # A non-AWS row has no role_arn, which would otherwise fall through to this host's own AWS credentials.
+    if (account.get("provider") or "aws") != "aws":
+        raise RuntimeError(f"account {account.get('id')} is {account.get('provider')}, not AWS")
     if account.get("auth_mode") == "static_keys":
         from app.credentials import load_credential
         import json as _json

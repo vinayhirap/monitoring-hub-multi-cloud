@@ -534,8 +534,8 @@ def validate_scope_shape(scope: dict, valid_account_ids_by_cloud: dict) -> Optio
     valid_account_ids_by_cloud: {"aws": {1,2,3}, "azure": {...}, ...}
     """
     cloud = scope.get("cloud")
-    if cloud not in ("aws", "azure", "gcp"):
-        return f"Invalid cloud '{cloud}' \u2014 must be aws, azure, or gcp"
+    if cloud not in ("aws", "azure", "gcp", "onprem"):
+        return f"Invalid cloud '{cloud}' \u2014 must be aws, azure, gcp, or onprem"
 
     account_ref_id = scope.get("account_ref_id")
     if account_ref_id is not None:

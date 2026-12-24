@@ -61,8 +61,9 @@ SQL_CATALOG_CLONE = (
     "INSERT IGNORE INTO metric_catalog (service, namespace, display_service, metric_name, statistic, unit, "
     "default_interval, category, description, is_default, enabled, provider) "
     "SELECT service, namespace, display_service, %s, statistic, unit, default_interval, category, %s, 0, 0, provider "
-    "FROM metric_catalog WHERE namespace = %s AND metric_name = %s LIMIT 1")
-SQL_CATALOG_ID = "SELECT id FROM metric_catalog WHERE namespace = %s AND metric_name = %s LIMIT 1"
+    "FROM metric_catalog WHERE namespace = %s AND metric_name = %s AND provider = 'aws' LIMIT 1")
+SQL_CATALOG_ID = ("SELECT id FROM metric_catalog WHERE namespace = %s AND metric_name = %s "
+                  "AND provider = 'aws' LIMIT 1")
 SQL_THRESHOLD = (
     "INSERT IGNORE INTO thresholds (aws_account_id, resource_type, metric_id, warning_value, critical_value, "
     "comparison, evaluation_period, enabled) VALUES (%s, %s, %s, %s, %s, %s, 5, 0)")
@@ -109,13 +110,61 @@ def _register_series(cur, account_id, resource_type, stored, base):
     cur.execute(SQL_THRESHOLD, (account_id, resource_type, row["id"], w, c, comp))
 
 
+# ── on-prem accounts ─────────────────────────────────────────────────────────
+# Their base rows live under provider 'onprem' (migration 143) and their thresholds are created at onboarding.
+# Only per-mount / per-interface series need registering, copying the account's own base threshold (values AND
+# enabled state), so /data alerts exactly when / does.
+ONPREM_LABELLED = ("disk_used_percent", "host_disk_inodes_used_percent",
+                   "host_net_rx_bytes_per_s", "host_net_tx_bytes_per_s")
+SQL_PROVIDER = "SELECT provider FROM aws_accounts WHERE id = %s"
+SQL_ONPREM_CLONE = (
+    "INSERT IGNORE INTO metric_catalog (service, namespace, display_service, metric_name, statistic, unit, "
+    "default_interval, category, description, is_default, enabled, provider) "
+    "SELECT service, namespace, display_service, %s, statistic, unit, default_interval, category, %s, 0, 1, provider "
+    "FROM metric_catalog WHERE provider = 'onprem' AND namespace = %s AND metric_name = %s LIMIT 1")
+SQL_ONPREM_ID = ("SELECT id FROM metric_catalog WHERE provider = 'onprem' AND namespace = %s "
+                 "AND metric_name = %s LIMIT 1")
+SQL_ONPREM_THRESHOLD = (
+    "INSERT IGNORE INTO thresholds (aws_account_id, resource_type, metric_id, warning_value, critical_value, "
+    "comparison, evaluation_period, enabled) "
+    "SELECT t.aws_account_id, t.resource_type, %s, t.warning_value, t.critical_value, t.comparison, "
+    "t.evaluation_period, t.enabled FROM thresholds t JOIN metric_catalog mc ON mc.id = t.metric_id "
+    "WHERE t.aws_account_id = %s AND t.resource_type = %s AND mc.provider = 'onprem' AND mc.metric_name = %s")
+SQL_ONPREM_SELECT = (
+    "INSERT IGNORE INTO account_metric_selections (aws_account_id, metric_id, enabled, source) "
+    "SELECT ams.aws_account_id, %s, ams.enabled, ams.source FROM account_metric_selections ams "
+    "JOIN metric_catalog mc ON mc.id = ams.metric_id "
+    "WHERE ams.aws_account_id = %s AND mc.provider = 'onprem' AND mc.metric_name = %s")
+
+
+def _register_onprem_series(cur, account_id, resource_type, stored_names):
+    for stored in stored_names:
+        base, _, suffix = stored.partition("__")
+        if not suffix or base not in ONPREM_LABELLED:
+            continue
+        cur.execute(SQL_ONPREM_CLONE, (stored, f"{base} -- {suffix}", NAMESPACE, base))
+        cur.execute(SQL_ONPREM_ID, (NAMESPACE, stored))
+        row = cur.fetchone()
+        if not row:
+            continue
+        cur.execute(SQL_ONPREM_SELECT, (row["id"], account_id, base))
+        cur.execute(SQL_ONPREM_THRESHOLD, (row["id"], account_id, resource_type, base))
+
+
+def _is_onprem(cur, account_id) -> bool:
+    cur.execute(SQL_PROVIDER, (account_id,))
+    row = cur.fetchone()
+    return bool(row) and row.get("provider") == "onprem"
+
+
 def ensure_host_metrics_registered(account_id, resource_type, stored_names=()):
     """Register the base catalog + thresholds for (account, resource_type) and any labelled series in `stored_names`.
     Returns True when it did work or had nothing to do, False when it failed (already logged). Never raises."""
     base_todo = (account_id, resource_type) not in _DONE
     series_todo = {}
     for n in stored_names:
-        b = series_base(n)
+        # disk_used_percent__<mount> is not in CATALOG (CWAgent owns it on AWS) but on-prem has no other source.
+        b = series_base(n) or ("disk_used_percent" if str(n).startswith("disk_used_percent__") else None)
         if b and (account_id, resource_type, n) not in _SERIES_DONE:
             series_todo[n] = b
     if not base_todo and not series_todo:
@@ -125,10 +174,14 @@ def ensure_host_metrics_registered(account_id, resource_type, stored_names=()):
         conn = get_connection()
         cur = conn.cursor(dictionary=True)
         try:
-            if base_todo:
-                _register_base(cur, account_id, resource_type)
-            for stored, base in series_todo.items():
-                _register_series(cur, account_id, resource_type, stored, base)
+            if _is_onprem(cur, account_id):
+                _register_onprem_series(cur, account_id, resource_type, series_todo)
+            else:
+                if base_todo:
+                    _register_base(cur, account_id, resource_type)
+                for stored, base in series_todo.items():
+                    if base in CATALOG:
+                        _register_series(cur, account_id, resource_type, stored, base)
             conn.commit()
         finally:
             cur.close()

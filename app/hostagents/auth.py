@@ -64,8 +64,9 @@ def authenticate_agent(token: str):
         try:
             cur.execute(
                 "SELECT t.token_hash, t.revoked_at, h.id AS host_agent_id, h.aws_account_id, h.hostname, "
-                "h.resource_id, h.config_version, h.status "
+                "h.resource_id, h.config_version, h.status, a.provider "
                 "FROM host_agent_tokens t JOIN host_agents h ON h.id = t.host_agent_id "
+                "LEFT JOIN aws_accounts a ON a.id = h.aws_account_id "
                 "WHERE t.token_hash = %s",
                 (digest,),
             )
@@ -80,10 +81,13 @@ def authenticate_agent(token: str):
         return None
     if row["revoked_at"] is not None or row["status"] != "active":
         return None
-    return {
+    agent = {
         "host_agent_id": row["host_agent_id"],
         "aws_account_id": row["aws_account_id"],
         "hostname": row["hostname"],
         "resource_id": row["resource_id"],
         "config_version": row["config_version"],
     }
+    if row.get("provider") == "onprem":          # ingest stamps last_synced_at for on-prem projects only
+        agent["provider"] = "onprem"
+    return agent

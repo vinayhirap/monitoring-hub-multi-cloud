@@ -539,6 +539,11 @@ export default function Settings() {
                 15), with no separate infrastructure to deploy. The tiers control CloudWatch
                 request cost and polling frequency.
               </p>
+            ) : selectedAccount.provider === "onprem" ? (
+              <p style={{ fontSize: 11, color: "var(--text-muted)", margin: "0 0 10px 0" }}>
+                These servers push their own readings through the CloudOps host agent, every 60 seconds by
+                default. Nothing is polled and no cloud API is called.
+              </p>
             ) : (
               <p style={{ fontSize: 11, color: "var(--text-muted)", margin: "0 0 10px 0" }}>
                 {selectedAccount.provider === "azure" ? "Azure" : "GCP"} metrics for this account are collected

@@ -100,7 +100,7 @@ function CopyButton({ text, label }) {
 }
 
 // ── Add host ────────────────────────────────────────────────────────────────────────────────────────────────────────
-function AddHostDialog({ onClose, onCreated, defaultAccountId }) {
+export function AddHostDialog({ onClose, onCreated, defaultAccountId, defaultAccountName }) {
   const [accounts, setAccounts] = useState(null);
   const [accountsError, setAccountsError] = useState(null);
   const [form, setForm] = useState({ os: "", accountId: defaultAccountId ? String(defaultAccountId) : "", label: "", maxUses: "1", expiresHours: "24" });
@@ -182,6 +182,8 @@ function AddHostDialog({ onClose, onCreated, defaultAccountId }) {
             <select id={id} className="ui-input ha-full" value={form.accountId} onChange={set("accountId")} required disabled={!accounts}>
               <option value="">{accounts ? "Choose an account" : accountsError ? "Accounts unavailable" : "Loading accounts…"}</option>
               {(accounts || []).map(a => <option key={a.id} value={a.id}>{a.account_name}</option>)}
+              {/* a just-onboarded project can be missing from another worker's cached list for a few seconds */}
+              {accounts && defaultAccountName && !accounts.some(a => a.id === defaultAccountId) && <option value={defaultAccountId}>{defaultAccountName}</option>}
             </select>
           )}
         </Field>

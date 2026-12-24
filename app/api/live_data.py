@@ -123,7 +123,7 @@ def _get_db_accounts():
         cursor.execute("""
                 SELECT id, account_name, account_id,
                     default_region, status, role_arn, auth_mode, external_id,
-                    created_at, last_synced_at, provider
+                    created_at, last_synced_at, provider, environment, owner_team
                 FROM aws_accounts
                 WHERE status = 'active'
                 ORDER BY created_at DESC
@@ -617,6 +617,8 @@ def _build_base_accounts():
             "id":               acc["id"],
             "account_name":     acc["account_name"],
             "account_id":       acc["account_id"],
+            "provider":         acc.get("provider") or "aws",
+            "host_total":       service_counts["counts"].get(acc["id"], {}).get("host", 0),
             "region":           region,
             "environment":      _env_label(acc.get("environment", "PROD")),
             "owner_team":       acc.get("owner_team", acc.get("team", "")),

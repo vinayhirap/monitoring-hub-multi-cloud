@@ -8,6 +8,7 @@ import { TIMEZONE_OPTIONS } from "../contexts/TimezoneContext";
 import { SunIcon, MoonIcon, CheckIcon } from "./icons";
 import { StatusBeacon, SeverityBadge, EmptyState } from "./ui";
 import "./shell.css";
+import { groupByProvider, providerOf, PROVIDER_LABEL } from "../utils/providers";
 
 const acctCache = new Map();   // id -> account payload (names don't change mid-session)
 
@@ -24,7 +25,6 @@ function useAccountCrumb(id) {
   return id ? (acctCache.get(id) ?? acct) : null;
 }
 
-const PROVIDER_LABEL = { aws: "AWS", gcp: "GCP", azure: "Azure" };
 const SUB_LABEL = { services: "Services", topology: "Topology", incidents: "Incidents" };
 
 export function Breadcrumb({ pathname, navItems }) {
@@ -139,14 +139,15 @@ const worst = rows => rows.some(r => r.status === "critical") ? "critical" : row
 function groupAccounts(rows) {
   const m = new Map();
   for (const r of rows) {
-    if (!m.has(r.account_id)) m.set(r.account_id, { account_id: r.account_id, account_name: r.account_name, rows: [] });
+    if (!m.has(r.account_id)) m.set(r.account_id, { account_id: r.account_id, account_name: r.account_name, provider: providerOf(r), rows: [] });
     m.get(r.account_id).rows.push(r);
   }
   return [...m.values()];
 }
 
-/** Scope switcher: Account -> Region. Navigation-based, so it is honest on every page:
- *  region -> that region's services, account -> Overview filtered to it (?a=), All -> Overview. */
+/** Scope switcher: Cloud -> Account -> Region (site for On-Prem). Navigation-based, so it is honest on every page:
+ *  region -> that region's services, account -> Overview filtered to it (?a=), cloud -> ?p=, All -> Overview.
+ *  A cloud is listed only when the user can see at least one account in it. */
 export function ScopeSwitcher({ rows }) {
   const { open, setOpen, ref } = usePopover();
   const [q, setQ] = useState("");
@@ -159,10 +160,12 @@ export function ScopeSwitcher({ rows }) {
   const cur = m ? rows.find(r => String(r.id) === m[1]) : null;
   const filterAcct = !m && loc.pathname === "/overview" ? new URLSearchParams(loc.search).get("a") : null;
   const curGroup = filterAcct ? groups.find(g => g.account_id === filterAcct) : null;
-  const label = cur ? `${cur.account_name} · ${cur.region}` : curGroup ? curGroup.account_name : "All accounts";
+  const curCloud = !m && loc.pathname === "/overview" ? new URLSearchParams(loc.search).get("p") : null;
+  const label = cur ? `${cur.account_name} · ${cur.region}` : curGroup ? curGroup.account_name : PROVIDER_LABEL[curCloud] || "All";
   const go = to => { setOpen(false); setQ(""); navigate(to); };
   const ql = q.trim().toLowerCase();
-  const shown = groups.filter(g => !ql || g.account_name.toLowerCase().includes(ql) || String(g.account_id).includes(ql) || g.rows.some(r => r.region.includes(ql)));
+  const shown = groups.filter(g => !ql || g.account_name.toLowerCase().includes(ql) || String(g.account_id).includes(ql)
+    || (PROVIDER_LABEL[g.provider] || "").toLowerCase().includes(ql) || g.rows.some(r => String(r.region || "").toLowerCase().includes(ql)));
 
   return (
     <div className="scope" ref={ref}>
@@ -174,20 +177,27 @@ export function ScopeSwitcher({ rows }) {
       {open && (
         <div className="scope-pop" role="dialog" aria-label="Switch scope">
           <input className="ui-input scope-q" autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Find account or region" aria-label="Find account or region" />
-          <button type="button" className={`scope-all${!cur && !curGroup ? " is-on" : ""}`} onClick={() => go("/overview")}>All accounts <span>{groups.length}</span></button>
+          <button type="button" className={`scope-all${!cur && !curGroup && !curCloud ? " is-on" : ""}`} onClick={() => go("/overview")}>All <span>{groups.length}</span></button>
           <div className="scope-list">
-            {shown.map(g => (
-              <div key={g.account_id} className="scope-acct">
-                <button type="button" className="scope-acct-name" onClick={() => go(`/overview?a=${encodeURIComponent(g.account_id)}`)} title="Filter Overview to this account">
-                  <StatusBeacon tone={TONE[worst(g.rows)]} />{g.account_name}<span className="scope-id">{g.account_id}</span>
+            {groupByProvider(shown).map(cloud => (
+              <div key={cloud.id} className="scope-cloud" role="group" aria-label={cloud.label}>
+                <button type="button" className={`scope-all scope-cloud-name${curCloud === cloud.id ? " is-on" : ""}`} onClick={() => go(`/overview?p=${cloud.id}`)} title={`Filter Overview to ${cloud.label}`}>
+                  {cloud.label} <span>{cloud.items.length}</span>
                 </button>
-                <div className="scope-regions">
-                  {g.rows.map(r => (
-                    <button key={r.id} type="button" className={`scope-rg${cur && cur.id === r.id ? " is-on" : ""}`} onClick={() => go(`/accounts/${r.id}/services`)}>
-                      <StatusBeacon tone={TONE[r.status] || "mute"} />{r.region}
+                {cloud.items.map(g => (
+                  <div key={g.account_id} className="scope-acct">
+                    <button type="button" className="scope-acct-name" onClick={() => go(`/overview?a=${encodeURIComponent(g.account_id)}`)} title="Filter Overview to this account">
+                      <StatusBeacon tone={TONE[worst(g.rows)]} />{g.account_name}{cloud.id !== "onprem" && <span className="scope-id">{g.account_id}</span>}
                     </button>
-                  ))}
-                </div>
+                    <div className="scope-regions">
+                      {g.rows.map(r => (
+                        <button key={r.id} type="button" className={`scope-rg${cur && cur.id === r.id ? " is-on" : ""}`} onClick={() => go(`/accounts/${r.id}/services`)}>
+                          <StatusBeacon tone={TONE[r.status] || "mute"} />{r.region}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
             ))}
             {!shown.length && <EmptyState title="No match" />}

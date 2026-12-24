@@ -28,7 +28,7 @@ def discover_ec2():
         cursor.execute("""
             SELECT *
             FROM aws_accounts
-            WHERE status = 'active'
+            WHERE status = 'active' AND provider = 'aws'
         """)
         accounts = cursor.fetchall()
 

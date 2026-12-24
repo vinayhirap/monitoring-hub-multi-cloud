@@ -13,6 +13,7 @@ import "./Overview.css";
 import "./overview/dash.css";
 import { useTimezone } from "../contexts/TimezoneContext";
 import { getCached, setCached } from "../utils/dataCache";
+import { groupByProvider, providerOf, PROVIDER_LABEL } from "../utils/providers";
 
 const EMPTY_FILTER_TEXT = {
   Healthy:  "No accounts are fully healthy right now.",
@@ -29,6 +30,7 @@ function groupByAccount(accounts) {
       map.set(key, {
         account_id:   acc.account_id,
         account_name: acc.account_name,
+        provider:     providerOf(acc),
         environment:  acc.environment,
         owner_team:   acc.owner_team,
         regions:      [],
@@ -110,6 +112,8 @@ export default function Overview() {
   const canManage = ["admin", "editor"].includes(String(user?.role || "").toLowerCase());   // same roles that can open Settings
   const [sp] = useSearchParams();
   const scopeAcct = sp.get("a") || "";
+  const scopeCloud = scopeAcct ? "" : PROVIDER_LABEL[sp.get("p")] ? sp.get("p") : "";
+  const inScope = useCallback(a => (scopeAcct ? String(a.account_id) === scopeAcct : !scopeCloud || providerOf(a) === scopeCloud), [scopeAcct, scopeCloud]);
   const { ianaName } = useTimezone();
   const OVERVIEW_CACHE_KEY = "overview:accounts";
 
@@ -188,7 +192,7 @@ export default function Overview() {
 
 
   // Group into logical accounts
-  const grouped = groupByAccount(scopeAcct ? accounts.filter(a => String(a.account_id) === scopeAcct) : accounts);
+  const grouped = groupByProvider(groupByAccount(accounts.filter(inScope))).flatMap(c => c.items);
 
 
   // Root cause of "the alert counts are different everywhere" (Vinay,
@@ -212,14 +216,14 @@ export default function Overview() {
   const dash = useDashboardData(rowIds);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
-  const scopeIds = useMemo(() => (scopeAcct ? new Set(accounts.filter(a => String(a.account_id) === scopeAcct).map(a => a.id)) : null), [accounts, scopeAcct]);
+  const scopeIds = useMemo(() => (scopeAcct || scopeCloud ? new Set(accounts.filter(inScope).map(a => a.id)) : null), [accounts, scopeAcct, scopeCloud, inScope]);
   const model = useMemo(() => summarize({ rows: accounts, firing: dash.firing, resolved: dash.resolved, incidents: dash.incidents,
     events: dash.events, fleet: dash.fleet, now, scopeIds }), [accounts, dash.firing, dash.resolved, dash.incidents, dash.events, dash.fleet, now, scopeIds]);
   // Stale-while-revalidate: the last computed dashboard is kept per scope (small, JSON, cleared on logout with the other
   // cached data) so returning to this page or refreshing shows the previous numbers at once, labelled "updating",
   // instead of dashes. It is replaced as soon as every source has answered once. Older than 30 min = not shown.
   const [bootMs] = useState(() => Date.now());            // captured once: age of a cached view is judged at page load
-  const cacheKey = `dash:model:${scopeAcct || "all"}`;
+  const cacheKey = `dash:model:${scopeAcct || scopeCloud || "all"}`;
   const snap = useMemo(() => {
     const c = getCached(cacheKey);
     return c?.data?.v === 1 && c.data.model && bootMs - c.ts < 30 * 60 * 1000 ? { model: c.data.model, ts: c.ts } : null;
@@ -341,7 +345,7 @@ function AccountGroupCard({ group, onRegionClick }) {
 
   return (
     <div className={`account-card ac-${status}`}>
-      <div className="acc-name">{group.account_name}</div>
+      <div className="acc-name">{group.account_name}<span className="acc-cloud">{PROVIDER_LABEL[group.provider]}</span></div>
 
       <div className="acc-body">
         <HealthRing ring={ring} />
@@ -358,14 +362,14 @@ function AccountGroupCard({ group, onRegionClick }) {
 
       <select
         className="ui-input acc-region-select"
-        aria-label={`Open a region of ${group.account_name}`}
+        aria-label={`Open a ${group.provider === "onprem" ? "site" : "region"} of ${group.account_name}`}
         value=""
         onChange={e => {
           const row = group.regions.find(r => String(r.id) === e.target.value);
           if (row) onRegionClick(row);
         }}
       >
-        <option value="" disabled>Select region</option>
+        <option value="" disabled>{group.provider === "onprem" ? "Select site" : "Select region"}</option>
         {group.regions.map(r => (
           <option key={r.id} value={r.id}>
             {r.region}{r.status && r.status !== "healthy" ? ` (${r.status})` : ""}

@@ -220,7 +220,7 @@ def _get_target_groups_by_region():
     try:
         cur.execute("""
             SELECT id AS account_db_id, role_arn, external_id, auth_mode, default_region
-            FROM aws_accounts WHERE status = 'active'
+            FROM aws_accounts WHERE status = 'active' AND provider = 'aws'
         """)
         accounts = cur.fetchall()
     finally:
@@ -328,7 +328,7 @@ def _get_active_accounts_for_ebs():
     try:
         cur.execute("""
             SELECT id AS account_db_id, role_arn, external_id, auth_mode, default_region
-            FROM aws_accounts WHERE status = 'active'
+            FROM aws_accounts WHERE status = 'active' AND provider = 'aws'
         """)
         return [
             (a["account_db_id"], a["role_arn"], a["external_id"], a["auth_mode"], a["default_region"])

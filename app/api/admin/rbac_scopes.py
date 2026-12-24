@@ -26,7 +26,7 @@ from app.utils.time_json import to_utc_iso
 
 router = APIRouter(prefix="/api/rbac", tags=["RBAC Administration"])
 
-_VALID_CLOUDS = ("aws", "azure", "gcp")
+_VALID_CLOUDS = ("aws", "azure", "gcp", "onprem")
 _LIST_FIELDS = ("regions", "services", "resource_groups", "resource_ids")
 
 

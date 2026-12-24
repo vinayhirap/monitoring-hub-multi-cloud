@@ -72,7 +72,8 @@ export function summarize({ rows, firing, resolved, incidents, events, fleet, no
   const critResources = new Set(F.filter(a => sevKey(a.severity) === "crit").map(a => `${a.account_id}|${a.resource}`));
 
   // ── freshness / coverage (per account x region)
-  const freshRows = R.map(r => {
+  // An on-prem project with no server yet has nothing to sync, so it is not counted as unknown or stale.
+  const freshRows = R.filter(r => r.provider !== "onprem" || r.host_total > 0).map(r => {
     const t = parseTs(r.last_synced_at);
     const age = t == null ? null : now - t;
     const level = age == null || age < -120000 ? "unknown" : age <= FRESH_MIN * 60000 ? "fresh" : age <= STALE_MIN * 60000 ? "aging" : "stale";

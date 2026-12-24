@@ -571,6 +571,67 @@ def _add_gcp_account(payload: dict, current_user: dict) -> tuple[int, str, str]:
     return new_id, account_name, "gcp"
 
 
+_ONPREM_PREFIX = "onprem-"
+
+
+def _onprem_account_id(name: str) -> str:
+    """Stable external id for an on-prem project: the same name (any case / punctuation) is the same project."""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:56]
+    return _ONPREM_PREFIX + slug if slug else ""
+
+
+def _add_onprem_account(payload: dict, current_user: dict) -> tuple[int, str, str]:
+    """An on-prem project/site. No cloud credentials: its servers authenticate with host agent tokens."""
+    account_name = (payload.get("account_name") or "").strip()
+    site         = (payload.get("default_region") or "").strip()
+    owner_team   = (payload.get("owner_team") or "").strip()
+    environment  = _account_environment(payload)
+    description  = (payload.get("description") or "").strip()
+
+    missing = [f for f, v in [("account_name", account_name), ("default_region (site)", site)] if not v]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Missing required field(s): {', '.join(missing)}")
+    if len(account_name) > 100 or len(site) > 50:
+        raise HTTPException(status_code=400, detail="Project name is limited to 100 characters and site to 50")
+    external = _onprem_account_id(account_name)
+    if not external:
+        raise HTTPException(status_code=400, detail="Project name needs at least one letter or digit (a-z, 0-9)")
+
+    _check_duplicate_account_id(external, "project name", current_user)
+
+    conn   = get_connection()
+    cursor = conn.cursor()
+    try:
+        # Looked up explicitly: not every install has a unique key on account_id, so ON DUPLICATE KEY UPDATE
+        # cannot be relied on to reactivate a removed project.
+        cursor.execute("SELECT id FROM aws_accounts WHERE account_id = %s AND provider = 'onprem' "
+                       "ORDER BY id DESC LIMIT 1", (external,))
+        row = cursor.fetchone()
+        if row:
+            new_id = row[0]
+            cursor.execute("""
+                UPDATE aws_accounts SET account_name = %s, default_region = %s, status = 'active',
+                       description = %s, owner_team = %s, environment = %s, last_synced_at = NULL
+                WHERE id = %s
+            """, (account_name, site, description, owner_team, environment, new_id))
+        else:
+            cursor.execute("""
+                INSERT INTO aws_accounts
+                  (account_name, account_id, provider, default_region, status, description, owner_team, environment)
+                VALUES (%s, %s, 'onprem', %s, 'active', %s, %s, %s)
+            """, (account_name, external, site, description, owner_team, environment))
+            new_id = cursor.lastrowid
+        conn.commit()
+    except Exception as e:
+        logger.error(f"add_account (onprem): DB error inserting {external}: {e}")
+        raise HTTPException(status_code=500, detail="Could not save the project -- see server logs.")
+    finally:
+        cursor.close()
+        conn.close()
+
+    return new_id, account_name, "onprem"
+
+
 @router.post("")
 def add_account(payload: dict = Body(...), current_user: dict = Depends(require_permission("accounts.onboard"))):
     provider_name = (payload.get("provider") or "aws").strip().lower()
@@ -579,6 +640,8 @@ def add_account(payload: dict = Body(...), current_user: dict = Depends(require_
         new_id, account_name, provider_name = _add_azure_account(payload, current_user)
     elif provider_name == "gcp":
         new_id, account_name, provider_name = _add_gcp_account(payload, current_user)
+    elif provider_name == "onprem":
+        new_id, account_name, provider_name = _add_onprem_account(payload, current_user)
     else:
         new_id, account_name, provider_name = _add_aws_account(payload, current_user)
 
@@ -597,6 +660,11 @@ def add_account(payload: dict = Body(...), current_user: dict = Depends(require_
             _set_account_metrics_internal(new_id, {"enabled_metric_ids": selected_metric_ids},
                                            actor=current_user["username"],
                                            actor_role=current_user["role"].upper())
+        elif provider_name == "onprem":
+            # Selects the default server metrics AND creates their enabled thresholds, so alerting starts
+            # with the first agent report. Nothing to detect: servers enroll afterwards.
+            from app.api.metric_catalog import enable_metrics_for_services
+            enable_metrics_for_services(new_id, {"host"}, provider="onprem", source="discovered")
         elif provider_name == "aws":
             from app.api.metric_catalog import enable_metrics_for_services
             from app.aws.resource_discovery import discover_all_service_keys
@@ -804,6 +872,14 @@ def delete_account(account_id: int, current_user: dict = Depends(require_permiss
         cursor.execute("DELETE FROM alert_pending WHERE aws_account_id = %s", (account_id,))
         cursor.execute("DELETE FROM metric_baseline WHERE aws_account_id = %s", (account_id,))
 
+        # Host agents: revoke tokens, hosts and enrollment keys so nothing keeps reporting into a removed account.
+        cursor.execute(
+            "UPDATE host_agent_tokens t JOIN host_agents h ON h.id = t.host_agent_id "
+            "SET t.revoked_at = UTC_TIMESTAMP() WHERE h.aws_account_id = %s AND t.revoked_at IS NULL", (account_id,))
+        cursor.execute("UPDATE host_agents SET status = 'revoked', resource_id = NULL WHERE aws_account_id = %s",
+                       (account_id,))
+        cursor.execute("UPDATE host_agent_enrollment_keys SET revoked = 1 WHERE aws_account_id = %s", (account_id,))
+
         conn.commit()
     except HTTPException:
         conn.rollback()
@@ -881,6 +957,9 @@ def get_account_console_url(
 
     if not account:
         raise HTTPException(status_code=404, detail="Account not found or inactive")
+
+    if account.get("provider") == "onprem":
+        raise HTTPException(status_code=400, detail="On-prem servers have no cloud console")
 
     region = region or account.get("default_region")
 
@@ -1089,6 +1168,10 @@ def discover_account(account_id: int, current_user: dict = Depends(require_permi
 
     if not account:
         raise HTTPException(status_code=404, detail="Account not found or inactive")
+
+    if account.get("provider") == "onprem":
+        return {"status": "nothing to discover: on-prem servers register themselves through the host agent",
+                "account_id": account_id}
 
     try:
         # Was: app.collector.discovery_ec2.discover_aurogov_ec2 — that
