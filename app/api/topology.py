@@ -26,6 +26,7 @@ from app.db import get_connection
 from app.auth.permissions import require_permission
 from app.auth.authorization import get_accessible_account_ids
 from app.api.live_data import _get_db_account, _resource_scope_sql
+from app.topology_ids import match_id_case
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/topology", tags=["Topology"])
@@ -85,6 +86,8 @@ def get_topology(account_id: int, current_user: dict = Depends(require_permissio
             WHERE aws_account_id = %s
         """, (account_id,))
         edges = cur.fetchall()
+        if provider == "azure":
+            match_id_case(edges, known_ids)
         for e in edges:
             e["source_missing"] = e["source_resource_id"] not in known_ids
             e["target_missing"] = e["target_resource_id"] not in known_ids

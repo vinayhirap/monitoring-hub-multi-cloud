@@ -670,6 +670,7 @@ def _discover_wafv2(session, account, region, cursor):
     # WebACL past the first page for any account with more than that.
     # Manual NextMarker loop, matching the pattern every other paginated
     # AWS list call in this app already uses via get_paginator().
+    protects, lookup_failed = [], False      # WAF -> ALB edges for the topology page
     marker = None
     while True:
         kwargs = {"Scope": "REGIONAL"}
@@ -696,9 +697,19 @@ def _discover_wafv2(session, account, region, cursor):
                         tags.update({k: prev[k] for k in ("lock_token", "acl_metric_name", "waf_rules") if k in prev})
             _upsert_resource(cursor, account["id"], "wafv2", name, name, tags, region)
             count += 1
+            try:
+                linked = waf.list_resources_for_web_acl(WebACLArn=acl["ARN"], ResourceType="APPLICATION_LOAD_BALANCER")
+                protects += [(name, arn) for arn in linked.get("ResourceArns", [])]
+            except Exception as e:
+                lookup_failed = True
+                logger.warning(f"  WAFv2 list_resources_for_web_acl failed [{name}/{region}]: {e}")
         marker = resp.get("NextMarker")
         if not marker:
             break
+    # A partial result would prune real edges, so sync only when every lookup answered.
+    if protects and not lookup_failed:
+        from app.topology_sync import sync_auto_edges
+        sync_auto_edges(account["id"], "protects", protects)
     logger.info(f"  WAFv2 (REGIONAL): {count} web ACLs in {account['account_name']} / {region}")
 
 

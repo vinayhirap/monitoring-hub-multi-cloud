@@ -220,3 +220,10 @@
   cursor: pointer; transition: all .15s; flex-shrink: 0;
 }
 .topo-btn-delete:hover { border-color: var(--red); color: var(--red); background: rgba(239,68,68,.08); }
+
+.topo-section-title { font-size:13px; font-weight:700; color:var(--text-primary); margin-bottom:12px; }
+.topo-section-note { font-size:12px; color:var(--text-muted); margin:-6px 0 14px; }
+.topo-lists { display:flex; flex-wrap:wrap; gap:20px; align-items:flex-start; }
+.topo-list { display:flex; flex-direction:column; gap:10px; }
+.topo-list-label { position:static; cursor:default; }
+.topo-more { background:none; border:1px dashed var(--border-md); color:var(--accent); border-radius:var(--radius); padding:6px; font-size:12px; cursor:pointer; }
