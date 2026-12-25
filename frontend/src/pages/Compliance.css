@@ -200,7 +200,7 @@
   flex-shrink: 0;
 }
 
-.ar-body   { flex: 1; min-width: 0; }
+.audit-body { flex: 1; min-width: 0; }
 .ar-action { font-size: 14px; font-weight: 700; color: var(--text-primary); margin-bottom: 3px; }
 
 .ar-detail {
@@ -252,3 +252,11 @@
   .ar-time { min-width: 84px; }
   .ar-date { display: none; }
 }
+
+/* Open layout: no surrounding box and no inner scroll area; the page itself scrolls. */
+.compliance-page .audit-card { background: transparent; border: none; border-radius: 0; overflow: visible; }
+.compliance-page .audit-bar  { background: transparent; padding: 0 0 12px; }
+.compliance-page .audit-feed { max-height: none; overflow: visible; }
+.compliance-page .audit-row  { padding: 10px 4px; align-items: center; }
+.compliance-page .audit-row.expanded { align-items: flex-start; }
+.compliance-page .ar-action  { font-size: 13px; font-weight: 600; margin-bottom: 2px; }

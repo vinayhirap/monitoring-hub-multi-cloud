@@ -75,7 +75,7 @@ function AuditRow({ log, ianaName, tzLabel }) {
         <div className="ar-ts">{formatStamp(log.created_at, ianaName, tzLabel)}</div>
       </div>
       <div className="ar-icon-wrap">{(() => { const Icon = getIcon(action); return <Icon size={15} />; })()}</div>
-      <div className="ar-body">
+      <div className="audit-body">
         <div className="ar-action">{action}</div>
         <div className="ar-detail">
           <span className="ar-actor">{actor}</span>
