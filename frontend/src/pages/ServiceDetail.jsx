@@ -161,16 +161,19 @@ async function fetchMetrics(service, row, region, hours, accountId) {
   }
 }
 
+import { resourceCandidates } from "../utils/resourceMatch";
+
 // Finds the row that matches a `?resource=` deep-link value coming from
 // the Alerts page, so it can be auto-selected instead of making the user
 // search for it manually.
 function findRowByResource(rows, service, resource) {
   if (!resource || !Array.isArray(rows) || rows.length === 0) return null;
+  const ids = resourceCandidates(resource);
 
   if (service === "ECS") {
     // rows = cluster objects, each with a nested `.services` array
     for (const cluster of rows) {
-      const svc = (cluster.services || []).find(s => s.service_name === resource);
+      const svc = (cluster.services || []).find(s => ids.includes(s.service_name) || ids.includes(s.service_arn));
       if (svc) return { ...svc, cluster_name: cluster.cluster_name, region: cluster.region };
     }
     return null;
@@ -178,12 +181,12 @@ function findRowByResource(rows, service, resource) {
 
   return rows.find(r => {
     switch (service) {
-      case "EC2":    return r.instance_id === resource;
-      case "EBS":    return r.volume_id === resource;
-      case "RDS":    return r.db_instance_id === resource || r.identifier === resource;
-      case "Lambda": return r.function_name === resource || r.function_arn === resource;
-      case "S3":     return (r.bucket_name || r.name) === resource;
-      case "ELB":    return r.name === resource || r.load_balancer_arn === resource;
+      case "EC2":    return ids.includes(r.instance_id);
+      case "EBS":    return ids.includes(r.volume_id);
+      case "RDS":    return ids.includes(r.db_instance_id) || ids.includes(r.identifier);
+      case "Lambda": return ids.includes(r.function_name) || ids.includes(r.function_arn);
+      case "S3":     return ids.includes(r.bucket_name || r.name);
+      case "ELB":    return ids.includes(r.load_balancer_arn) || ids.includes(r.name);
       default:       return false;
     }
   }) || null;

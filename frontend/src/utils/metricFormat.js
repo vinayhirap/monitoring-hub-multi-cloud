@@ -34,6 +34,7 @@ export function fmtMetricValue(v, rawUnit, symbol) {
     case "Microseconds":  return Math.abs(v) >= 1000 ? `${trim(v / 1000, 2)} ms` : `${trim(v, 1)} µs`;
     case "Bytes":         return `${si(v)}B`;
     case "Bytes/Second":  return `${si(v)}B/s`;
+    case "Bits/Second":   return `${si(v)}bps`;
     case "KiB/s":         return `${trim(v, 2)} KiB/s`;
     case "Count/Second":  return `${trim(v, 2)} /s`;
     case "Count":

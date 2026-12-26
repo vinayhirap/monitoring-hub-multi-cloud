@@ -42,6 +42,7 @@
 //     already sends every bespoke page) auto-expands and scrolls to
 //     that resource's row instead of leaving the user to search for it
 import { useEffect, useState, useCallback, useRef, Fragment } from "react";
+import { SERVICE_LABEL } from "../utils/providers";
 import { assertHttpUrl } from "../utils/safeUrl";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
@@ -80,7 +81,7 @@ const CHART_PALETTE = ["#2bb3ac", "#38bdf8", "#7c6ee0", "#fbbf24", "#34d399", "#
 // uses for its 7 bespoke services -- so e.g. a GCP Cloud Run "READY" and
 // an AWS EC2 "running" both read as "healthy" at a glance.
 const STATE_COLOR = {
-  running: "green", active: "green", available: "green", "in-use": "green",
+  running: "green", active: "green", available: "green", "in-use": "green", up: "green", down: "red",
   ready: "green", healthy: "green", succeeded: "green", enabled: "green",
   provisioning: "yellow", pending: "yellow", creating: "yellow", updating: "yellow", starting: "yellow", modifying: "yellow", deploying: "yellow",
   stopped: "muted", disabled: "muted", suspended: "muted", paused: "muted",
@@ -330,7 +331,8 @@ function ResourceRow({ r, isLast, accountId, service, timeRange, timeRangeLabel,
   );
 }
 
-export default function GenericServiceDetail({ accountId, service, label, ResourcePanel }) {
+export default function GenericServiceDetail({ accountId, service, label: givenLabel, ResourcePanel }) {
+  const label = givenLabel || SERVICE_LABEL[service];
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [account, setAccount] = useState(null);

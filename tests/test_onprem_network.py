@@ -78,3 +78,10 @@ def test_reports_are_split_below_the_hub_body_limit():
     parts = list(collector.batches(results))
     assert len(parts) > 1 and sum(len(p) for p in parts) == 100
     assert all(len(__import__("json").dumps({"results": p})) < 262144 for p in parts)
+
+
+def test_charts_show_plain_names_and_the_real_interval():
+    from app.metric_display import display_spec, polling_info
+    assert display_spec("onprem", "netdevice", "net_if_in_bps__ens5", "Bits/Second")["title"] == "Traffic in · ens5"
+    assert display_spec("onprem", "netcheck", "check_failed_pct")["title"] == "Check failed"
+    assert polling_info("onprem", "netcheck", "check_failed_pct", "check_failed_pct")["interval_seconds"] == 60

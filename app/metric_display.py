@@ -152,7 +152,7 @@ RESPONSE_KEYS = {
 
 # CloudWatch unit -> short suffix used in titles/tooltips
 UNIT_SYMBOL = {"Percent": "%", "Bytes": "B", "Count": "", "Seconds": "s", "Milliseconds": "ms",
-               "Microseconds": "µs", "Count/Second": "/s", "Bytes/Second": "B/s", "KiB/s": "KiB/s", "None": ""}
+               "Microseconds": "µs", "Bits/Second": "bps", "Count/Second": "/s", "Bytes/Second": "B/s", "KiB/s": "KiB/s", "None": ""}
 
 
 def _norm(s):
@@ -162,6 +162,30 @@ def _norm(s):
 def service_for_display(service):
     s = _norm(service).lower()
     return "elb" if s in ("alb", "nlb") else s
+
+
+# On-prem metric names are internal; these are what people read. "name__port" adds the port or mount.
+ONPREM_TITLES = {
+    "net_unreachable_pct": "Device down", "net_cpu_percent": "CPU used", "net_mem_used_percent": "Memory used",
+    "net_uptime_seconds": "Uptime", "net_if_down_pct": "Port down", "net_if_in_util_pct": "Inbound use of port speed",
+    "net_if_out_util_pct": "Outbound use of port speed", "net_if_errors_per_min": "Errors per minute",
+    "net_if_in_bps": "Traffic in", "net_if_out_bps": "Traffic out", "check_failed_pct": "Check failed",
+    "check_latency_ms": "Response time", "check_packet_loss_pct": "Packet loss",
+    "check_cert_expiring": "Certificate expiring", "check_cert_days_left": "Certificate days left",
+    "host_cpu_percent": "CPU used", "mem_used_percent": "Memory used", "disk_used_percent": "Disk used",
+    "host_swap_used_percent": "Swap used", "host_disk_inodes_used_percent": "Inodes used", "host_load1": "Load (1 min)",
+    "host_load5": "Load (5 min)", "host_load15": "Load (15 min)", "host_mem_available_bytes": "Memory available",
+    "host_disk_read_bytes_per_s": "Disk read", "host_disk_write_bytes_per_s": "Disk write",
+    "host_net_rx_bytes_per_s": "Network in", "host_net_tx_bytes_per_s": "Network out",
+    "host_proc_count": "Processes", "host_uptime_seconds": "Uptime",
+}
+ONPREM_INTERVAL_SECONDS = 60          # the agent and the site collector both report every minute
+
+
+def onprem_title(name):
+    base, _, part = name.partition("__")
+    title = ONPREM_TITLES.get(base, name)
+    return f"{title} · {part}" if part and base in ONPREM_TITLES else title
 
 
 def display_spec(provider, service, metric_name, catalog_unit=None, catalog_stat=None):
@@ -190,6 +214,8 @@ def display_spec(provider, service, metric_name, catalog_unit=None, catalog_stat
             scale = max(1.0, period / SECONDS_PER_SAMPLE)
             sum_from_avg = True
             native = "Sum"
+    elif provider == "onprem":
+        title = onprem_title(name)
     else:
         title = name
     return {"title": title, "metric_name": name, "unit": unit,
@@ -235,6 +261,9 @@ def polling_info(provider, service, metric_name, db_metric_name):
     """-> dict(interval_seconds, period_seconds, tier, source). Never raises."""
     provider = provider or "aws"
     svc = _norm(service).lower()
+    if provider == "onprem":
+        return {"interval_seconds": ONPREM_INTERVAL_SECONDS, "period_seconds": ONPREM_INTERVAL_SECONDS,
+                "tier": "agent", "source": "host agent / site collector report interval"}
     try:
         from app.collector import polling_model as pm
         db = (db_metric_name or "").lower()

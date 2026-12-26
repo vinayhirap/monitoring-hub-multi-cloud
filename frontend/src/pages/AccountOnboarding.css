@@ -338,3 +338,7 @@
 }
 
 .ob-success-link { color: inherit; font-weight: 700; text-decoration: underline; }
+
+/* On-Prem form: even spacing between rows and before the alert note */
+.ob-section-stack { display: flex; flex-direction: column; gap: 16px; }
+.ob-section-stack .ob-section-title, .ob-section-stack .ob-metrics-hint { margin: 0; }

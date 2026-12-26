@@ -328,11 +328,12 @@ def store_result(cur, account_id, target, result, now):
     samples, ports = derive_samples(target["kind"], result, previous)
     kind = RESOURCE_TYPE[target["kind"]]
     resource_id = f"{kind}:{target['id']}"
-    cur.execute("INSERT INTO resources (aws_account_id, resource_type, resource_id, name, tags, last_seen_at) "
-                "VALUES (%s, %s, %s, %s, %s, NOW()) ON DUPLICATE KEY UPDATE name = VALUES(name), "
-                "tags = VALUES(tags), last_seen_at = NOW()",
+    cur.execute("INSERT INTO resources (aws_account_id, resource_type, resource_id, name, tags, instance_state, "
+                "last_seen_at) VALUES (%s, %s, %s, %s, %s, %s, NOW()) ON DUPLICATE KEY UPDATE name = VALUES(name), "
+                "tags = VALUES(tags), instance_state = VALUES(instance_state), last_seen_at = NOW()",
                 (account_id, kind, resource_id, target["name"],
-                 json.dumps({"_address": target["address"], "_check": target["kind"]})))
+                 json.dumps({"_address": target["address"], "_check": target["kind"]}),
+                 "up" if result.get("ok") else "down"))
     cur.execute("SELECT id FROM resources WHERE aws_account_id = %s AND resource_type = %s AND resource_id = %s",
                 (account_id, kind, resource_id))
     rid = cur.fetchone()["id"]

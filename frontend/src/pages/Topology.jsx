@@ -32,7 +32,8 @@ const ACCENT = { protection: "#ef4444", edge: "#38bdf8", entry: "#3b82f6", conne
 // node is clickable now, on every provider.
 function detailRoute(node, accountId) {
   if (!node || node.ghost) return null;
-  return `/accounts/${accountId}/${node.resource_type}`;
+  // ?resource= makes the service page open this one resource (same link the Alerts page uses)
+  return `/accounts/${accountId}/${node.resource_type}?resource=${encodeURIComponent(node.resource_id)}`;
 }
 
 function StateDot({ state }) {

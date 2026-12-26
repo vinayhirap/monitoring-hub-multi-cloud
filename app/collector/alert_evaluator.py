@@ -724,7 +724,9 @@ def _evaluate_alerts_body(conn, cursor, p1_only=False):
         from app.collector.polling_model import p1_metric_keys
         p1 = p1_metric_keys()
         rows = [r for r in rows
-                if (r["resource_type"], (r["metric_name"] or "").lower()) in p1]
+                if (r["resource_type"], (r["metric_name"] or "").lower()) in p1
+                # on-prem devices / checks report every minute (port series have per-port names)
+                or r["resource_type"] in ("netdevice", "netcheck")]
     # Release the read snapshot before per-row writes start.
     conn.commit()
     logger.info(f"Evaluating {len(rows)} metric readings")

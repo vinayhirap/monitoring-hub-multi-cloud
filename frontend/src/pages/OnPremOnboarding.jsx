@@ -84,7 +84,7 @@ export default function OnPremOnboarding({ tabs }) {
         )}
 
         <form className="onboard-form" onSubmit={submit} noValidate>
-          <div className="ob-section">
+          <div className="ob-section ob-section-stack">
             <div className="ob-section-title">PROJECT</div>
             <div className="ob-grid-2">
               {field("account_name", "Project name", { required: true, placeholder: "e.g. HCS Data Centre", maxLength: 100 })}

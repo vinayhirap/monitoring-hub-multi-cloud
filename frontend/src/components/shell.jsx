@@ -8,7 +8,7 @@ import { TIMEZONE_OPTIONS } from "../contexts/TimezoneContext";
 import { SunIcon, MoonIcon, CheckIcon } from "./icons";
 import { StatusBeacon, SeverityBadge, EmptyState } from "./ui";
 import "./shell.css";
-import { groupByProvider, providerOf, PROVIDER_LABEL } from "../utils/providers";
+import { groupByProvider, providerOf, PROVIDER_LABEL, SERVICE_LABEL } from "../utils/providers";
 
 const acctCache = new Map();   // id -> account payload (names don't change mid-session)
 
@@ -40,7 +40,7 @@ export function Breadcrumb({ pathname, navItems }) {
       to: seg ? `/accounts/${id}/services` : null,
     });
     if (seg && !SUB_LABEL[seg]) crumbs.push({ label: "Services", to: `/accounts/${id}/services` });   // a service page sits under Services
-    if (seg) crumbs.push({ label: SUB_LABEL[seg] || seg.replace(/_/g, " ").toUpperCase() });
+    if (seg) crumbs.push({ label: SUB_LABEL[seg] || SERVICE_LABEL[seg]?.toUpperCase() || seg.replace(/_/g, " ").toUpperCase() });
   } else {
     const item = navItems.find(n => pathname.startsWith(n.to));
     if (item) { if (item.group && item.group !== item.label) crumbs.push({ label: item.group }); crumbs.push({ label: item.label }); }
