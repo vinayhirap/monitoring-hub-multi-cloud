@@ -9,6 +9,7 @@ from inside an on-prem site, then reports to the hub over HTTPS. Outbound only; 
 SNMP credentials live only in the config file. Needs Python 3.8+, net-snmp (snmpget, snmpbulkwalk) and ping.
 """
 import argparse
+import ipaddress
 import json
 import os
 import platform
@@ -24,11 +25,13 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 CONFIG_PATH = os.environ.get("CLOUDOPS_COLLECTOR_CONFIG", "/etc/cloudops-collector/config.json")
 INTERVAL = 60
 WORKERS = 20
 MAX_REPORT_BYTES = 200_000     # the hub rejects bodies over 256 KB
+# SNMP logins are only ever sent to these networks. Narrow it with "allowed_networks" in the config file.
+DEFAULT_ALLOWED_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7"]
 
 OID_DESCR = "1.3.6.1.2.1.1.1.0"
 OID_UPTIME = "1.3.6.1.2.1.1.3.0"
@@ -75,6 +78,23 @@ def snmp_conf(profile):
             f"defPrivPassphrase {quoted(profile.get('priv_password', ''))}\n")
 
 
+def allowed_address(host, networks):
+    """The IP to poll. Every address the name resolves to must be inside `networks`, otherwise the SNMP login
+    is not sent: whoever can add a device on the hub must not be able to point it at their own machine."""
+    try:
+        nets = [ipaddress.ip_network(str(n), strict=False) for n in networks]
+    except (TypeError, ValueError):
+        raise SnmpError("allowed_networks in the collector config is not a list of networks like 10.20.0.0/16")
+    try:
+        found = [info[4][0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_DGRAM)]
+        addresses = [ipaddress.ip_address(a.split("%")[0]) for a in found]
+    except (OSError, ValueError):
+        raise SnmpError("could not resolve the device name")
+    if not addresses or not all(any(a in n for n in nets) for a in addresses):
+        raise SnmpError("address is outside allowed_networks in the collector config; SNMP login not sent")
+    return str(addresses[0])
+
+
 def parse_walk(text, root):
     """`-Oqne` output -> {index: value}."""
     out = {}
@@ -111,11 +131,15 @@ class Snmp:
         value = self._run("snmpget", oid).partition(" ")[2].strip().strip('"')
         return None if value.startswith("No Such") else value
 
-    def walk(self, oid):
+    def read(self, oid):
+        """A table, {} when the device has none, or None when reading it failed."""
         try:
             return parse_walk(self._run("snmpbulkwalk", oid), oid)
         except SnmpError:
-            return {}
+            return None
+
+    def walk(self, oid):
+        return self.read(oid) or {}
 
     def close(self):
         self.dir.cleanup()
@@ -149,8 +173,8 @@ def port_rates(before, now, speed_mbps):
     return out
 
 
-def poll_snmp(target, profile):
-    snmp = Snmp(target["address"], target.get("port"), profile)
+def poll_snmp(target, profile, networks=DEFAULT_ALLOWED_NETWORKS):
+    snmp = Snmp(allowed_address(target["address"], networks), target.get("port"), profile)
     try:
         uptime = to_int(snmp.get(OID_UPTIME))          # raises when the device does not answer
         metrics = {}
@@ -168,20 +192,29 @@ def poll_snmp(target, profile):
         if used + free > 0:
             metrics["net_mem_used_percent"] = round(used * 100 / (used + free), 2)
 
-        names = snmp.walk(OID_IF_NAME) or snmp.walk(OID_IF_DESCR)
-        admin, oper, speed = snmp.walk(OID_IF_ADMIN), snmp.walk(OID_IF_OPER), snmp.walk(OID_IF_SPEED)
+        names = snmp.read(OID_IF_NAME)
+        if names == {}:                                # old devices have no ifName
+            names = snmp.read(OID_IF_DESCR)
+        admin, oper = snmp.read(OID_IF_ADMIN), snmp.read(OID_IF_OPER)
+        result = {"ok": True, "info": info, "metrics": metrics}
+        if not names or not admin or not oper:
+            return result                              # port list unknown this time: the hub keeps what it had
+        speed = snmp.walk(OID_IF_SPEED)
         ins = snmp.walk(OID_IF_IN) or snmp.walk(OID_IF_IN32)
         outs = snmp.walk(OID_IF_OUT) or snmp.walk(OID_IF_OUT32)
         err_in, err_out = snmp.walk(OID_IF_IN_ERR), snmp.walk(OID_IF_OUT_ERR)
 
         only = profile.get("ports")                    # optional regex to pick ports
-        now, state, ports = time.time(), {}, []
+        now, state, ports, shut = time.time(), {}, [], []
         before = _previous.get(target["id"], {})
         for index in sorted(names, key=lambda i: to_int(i) or 0):
             name = names[index]
-            if to_int(admin.get(index)) != 1 or re.match(r"(?i)^(lo|null|loopback)", name):
-                continue                               # administratively shut or virtual
-            if only and not re.search(only, name):
+            if re.match(r"(?i)^(lo|null|loopback)", name) or (only and not re.search(only, name)):
+                continue                               # virtual, or not one of the chosen ports
+            if to_int(admin.get(index)) == 2:          # shut on purpose: the hub closes its alerts
+                shut.append(name)
+                continue
+            if to_int(admin.get(index)) != 1 or to_int(oper.get(index)) is None:
                 continue
             errors = [to_int(err_in.get(index)), to_int(err_out.get(index))]
             state[index] = (now, to_int(ins.get(index)), to_int(outs.get(index)),
@@ -191,7 +224,8 @@ def poll_snmp(target, profile):
                 port.update(port_rates(before[index], state[index], port["speed_mbps"]))
             ports.append(port)
         _previous[target["id"]] = state
-        return {"ok": True, "info": info, "metrics": metrics, "ports": ports[:128]}
+        result.update(ports=ports[:128], shut=shut[:512])
+        return result
     finally:
         snmp.close()
 
@@ -276,7 +310,7 @@ def run_target(target, config):
             profile = config.get("profiles", {}).get(name)
             if not profile:
                 raise SnmpError(f"credential profile '{name}' is not in the collector config")
-            result = poll_snmp(target, profile)
+            result = poll_snmp(target, profile, config.get("allowed_networks", DEFAULT_ALLOWED_NETWORKS))
         elif target["kind"] == "http":
             result = check_http(target, config.get("ca_file"))
         else:
@@ -339,6 +373,7 @@ def enroll(config, hub, key, insecure):
         "enrollment_key": key, "hostname": "collector-" + socket.gethostname(), "os": "linux",
         "arch": platform.machine() or "unknown", "agent_version": VERSION})
     config["token"] = reply["agent_token"]
+    config.setdefault("allowed_networks", DEFAULT_ALLOWED_NETWORKS)
     config.setdefault("profiles", {}).setdefault("default", {
         "version": "3", "username": "CHANGE-ME", "auth_protocol": "SHA", "auth_password": "CHANGE-ME",
         "priv_protocol": "AES", "priv_password": "CHANGE-ME"})

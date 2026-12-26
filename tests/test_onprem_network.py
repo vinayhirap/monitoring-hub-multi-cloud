@@ -85,3 +85,78 @@ def test_charts_show_plain_names_and_the_real_interval():
     assert display_spec("onprem", "netdevice", "net_if_in_bps__ens5", "Bits/Second")["title"] == "Traffic in · ens5"
     assert display_spec("onprem", "netcheck", "check_failed_pct")["title"] == "Check failed"
     assert polling_info("onprem", "netcheck", "check_failed_pct", "check_failed_pct")["interval_seconds"] == 60
+
+
+UP = {"name": "Gi0/1", "up": True}
+DOWN = {"name": "Gi0/1", "up": False}
+
+
+@pytest.mark.parametrize("gap", [{"ok": True}, {"ok": True, "ports": []}, {"ok": True, "shut": ["Gi0/1"]}])
+def test_a_port_that_was_up_is_remembered_across_a_gap(onprem, gap):
+    _, ports = onprem.derive_samples("snmp", {"ok": True, "ports": [UP]}, [])
+    for _ in range(2):
+        _, ports = onprem.derive_samples("snmp", gap, ports)
+    samples, _ = onprem.derive_samples("snmp", {"ok": True, "ports": [DOWN]}, ports)
+    assert samples["net_if_down_pct__Gi0-1"] == 100.0
+    assert onprem._public({"id": 1, "kind": "snmp", "ports_json": __import__("json").dumps(ports)})["ports"] == []
+
+
+class _Cursor:
+    def __init__(self):
+        self.sql = []
+
+    def execute(self, sql, params=()):
+        assert sql.count("%s") == len(params)
+        self.sql.append(sql)
+
+    def fetchall(self):
+        return [{"id": 7}]
+
+
+def test_shut_ports_close_only_their_own_alerts(onprem):
+    names = onprem.shut_series({"shut": ["Gi0/1"]})
+    assert "net_if_down_pct__Gi0-1" in names and all(n.endswith("__Gi0-1") for n in names)
+    cur = _Cursor()
+    assert onprem.close_shut_ports(cur, 1, "netdevice:3", 9, names) == [7]
+    assert "port_shut" in cur.sql[-1]
+    assert onprem.close_shut_ports(_Cursor(), 1, "netdevice:3", 9, []) == []
+
+
+class _FakeSnmp:
+    tables = {}
+
+    def __init__(self, *args):
+        pass
+
+    def get(self, oid):
+        return "100"
+
+    def read(self, oid):
+        return self.tables.get(oid, {})
+
+    def walk(self, oid):
+        return self.read(oid) or {}
+
+    def close(self):
+        pass
+
+
+def test_collector_reports_shut_ports_and_skips_an_unreadable_port_list(monkeypatch):
+    monkeypatch.setattr(collector, "Snmp", _FakeSnmp)
+    target = {"id": 1, "address": "10.0.0.1"}
+    _FakeSnmp.tables = {collector.OID_IF_NAME: {"1": "Gi0/1", "2": "Gi0/2"},
+                        collector.OID_IF_ADMIN: {"1": "1", "2": "2"}, collector.OID_IF_OPER: {"1": "1", "2": "2"}}
+    result = collector.poll_snmp(target, {})
+    assert [p["name"] for p in result["ports"]] == ["Gi0/1"] and result["shut"] == ["Gi0/2"]
+    _FakeSnmp.tables[collector.OID_IF_OPER] = None          # read failed: must not report every port as down
+    assert "ports" not in collector.poll_snmp(target, {})
+
+
+def test_snmp_login_stays_inside_allowed_networks():
+    assert collector.allowed_address("10.20.0.1", ["10.20.0.0/16"]) == "10.20.0.1"
+    for address, nets in (("203.0.113.9", collector.DEFAULT_ALLOWED_NETWORKS), ("10.30.0.1", ["10.20.0.0/16"]),
+                          ("10.20.0.1", []), ("10.20.0.1", ["rubbish"])):
+        with pytest.raises(collector.SnmpError):
+            collector.allowed_address(address, nets)
+    result = collector.run_target({"id": 1, "kind": "snmp", "address": "203.0.113.9"}, {"profiles": {"default": {"username": "u"}}})
+    assert result["ok"] is False and "allowed_networks" in result["error"]

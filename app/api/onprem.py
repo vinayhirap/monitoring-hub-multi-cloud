@@ -130,7 +130,39 @@ def derive_samples(kind: str, result: dict, previous_ports: list):
                 row[field] = round(value, 2)
                 samples[f"{metric}__{key}"] = value
         ports.append(row)
+    # Remember ports missing from this reading (failed read, or shut on purpose) so "was up" is never forgotten.
+    listed = {p["name"] for p in ports}
+    ports += [{"name": p["name"], "seen_up": True, "hidden": True}
+              for p in previous_ports if p.get("seen_up") and p["name"] not in listed][:MAX_PORTS]
     return samples, ports
+
+
+def shut_series(result) -> list:
+    """Metric names belonging to ports that were shut on purpose."""
+    shut = result.get("shut")
+    if not isinstance(shut, list):
+        return []
+    keys = [port_key(name) for name in shut[:512] if isinstance(name, str)]
+    return [f"{metric}__{key}" for key in keys if key
+            for metric in ("net_if_down_pct", *PORT_METRICS.values())]
+
+
+def close_shut_ports(cur, account_id, resource_id, rid, names) -> list:
+    """Drops the last readings of shut ports and resolves their open alerts. Returns the resolved alert ids."""
+    if not names:
+        return []
+    marks = ",".join(["%s"] * len(names))
+    cur.execute(f"DELETE FROM metrics WHERE resource_id = %s AND metric_name IN ({marks})", (rid, *names))
+    cur.execute(f"DELETE FROM alert_pending WHERE aws_account_id = %s AND resource_id = %s "
+                f"AND metric_name IN ({marks})", (account_id, resource_id, *names))
+    cur.execute(f"SELECT id FROM alerts WHERE aws_account_id = %s AND resource_id = %s AND metric_name IN ({marks}) "
+                f"AND status IN ('active', 'acknowledged')", (account_id, resource_id, *names))
+    ids = [r["id"] for r in cur.fetchall()]
+    if ids:
+        cur.execute(f"UPDATE alerts SET status = 'resolved', resolved_at = UTC_TIMESTAMP(), "
+                    f"resolution_reason = 'port_shut', resolved_by = 'system' "
+                    f"WHERE id IN ({','.join(['%s'] * len(ids))})", tuple(ids))
+    return ids
 
 
 # ── UI routes ────────────────────────────────────────────────────────────
@@ -169,7 +201,7 @@ def _run(work, commit=False):
 def _public(row):
     row = dict(row)
     try:
-        row["ports"] = json.loads(row.pop("ports_json", None) or "[]")
+        row["ports"] = [p for p in json.loads(row.pop("ports_json", None) or "[]") if not p.get("hidden")]
     except ValueError:
         row["ports"] = []
     if row.get("last_checked_at"):
@@ -319,7 +351,7 @@ def _touch(cur, agent):
     cur.execute("UPDATE aws_accounts SET last_synced_at = NOW() WHERE id = %s", (agent["aws_account_id"],))
 
 
-def store_result(cur, account_id, target, result, now):
+def store_result(cur, account_id, target, result, now, resolved=None):
     """Returns (resource_type, series names) so the caller can register per-port thresholds after commit."""
     try:
         previous = json.loads(target.get("ports_json") or "[]")
@@ -343,6 +375,10 @@ def store_result(cur, account_id, target, result, now):
                     "metric_timestamp = VALUES(metric_timestamp)", rows)
     cur.executemany("INSERT INTO metric_history (resource_id, metric_name, metric_value, metric_timestamp) "
                     "VALUES (%s, %s, %s, %s) ON DUPLICATE KEY UPDATE metric_value = VALUES(metric_value)", rows)
+    if target["kind"] == "snmp" and result.get("ok"):
+        ids = close_shut_ports(cur, account_id, resource_id, rid, shut_series(result))
+        if resolved is not None:
+            resolved.extend(ids)
     info = result.get("info")
     cur.execute("UPDATE onprem_targets SET last_ok = %s, last_error = %s, last_checked_at = %s, "
                 "info = COALESCE(%s, info), ports_json = %s WHERE id = %s",
@@ -367,7 +403,7 @@ async def collector_report(request: Request):
 
 def process_report(agent, results):
     account_id, now = agent["aws_account_id"], datetime.utcnow().replace(microsecond=0)
-    series = {}
+    series, resolved = {}, []
 
     def work(cur):
         cur.execute("SELECT * FROM onprem_targets WHERE aws_account_id = %s AND enabled = 1", (account_id,))
@@ -377,7 +413,7 @@ def process_report(agent, results):
             target = targets.get(result.get("id")) if isinstance(result, dict) else None
             if not target:                       # another project's id, or deleted since the collector asked
                 continue
-            kind, names = store_result(cur, account_id, target, result, now)
+            kind, names = store_result(cur, account_id, target, result, now, resolved)
             series.setdefault(kind, set()).update(names)
             accepted += 1
         _touch(cur, agent)
@@ -387,7 +423,22 @@ def process_report(agent, results):
     from app.hostagents.catalog import ensure_host_metrics_registered
     for kind, names in series.items():
         ensure_host_metrics_registered(account_id, kind, sorted(names))
+    _announce_resolved(account_id, resolved)
     return {"accepted": accepted}
+
+
+def _announce_resolved(account_id, alert_ids):
+    """After commit: refresh caches and open screens. Never fails the report."""
+    if not alert_ids:
+        return
+    try:
+        from app.collector import alert_evaluator as ev
+        ev.invalidate_accounts_cache()
+        ev._invalidate_cache()
+        for alert_id in alert_ids:
+            ev.publish_alert_resolved(alert_id=alert_id, account_id=account_id)
+    except Exception as e:
+        logger.warning("on-prem resolved-alert refresh failed [account %s]: %s", account_id, e)
 
 
 # ── collector download (no secrets in these files) ───────────────────────
