@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""CloudOps site collector: polls routers / switches / firewalls over SNMP and runs ping, TCP and HTTP checks
+from inside an on-prem site, then reports to the hub over HTTPS. Outbound only; honours HTTPS_PROXY.
+
+  cloudops_collector.py --hub https://hub --enroll cak_...   one time: exchange the enrollment key for a token
+  cloudops_collector.py                                      run
+  cloudops_collector.py --test                               poll once, print the result, send nothing
+
+SNMP credentials live only in the config file. Needs Python 3.8+, net-snmp (snmpget, snmpbulkwalk) and ping.
+"""
+import argparse
+import json
+import os
+import platform
+import re
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
+
+VERSION = "1.0.0"
+CONFIG_PATH = os.environ.get("CLOUDOPS_COLLECTOR_CONFIG", "/etc/cloudops-collector/config.json")
+INTERVAL = 60
+WORKERS = 20
+MAX_REPORT_BYTES = 200_000     # the hub rejects bodies over 256 KB
+
+OID_DESCR = "1.3.6.1.2.1.1.1.0"
+OID_UPTIME = "1.3.6.1.2.1.1.3.0"
+OID_IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
+OID_IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
+OID_IF_ADMIN = "1.3.6.1.2.1.2.2.1.7"
+OID_IF_OPER = "1.3.6.1.2.1.2.2.1.8"
+OID_IF_IN = "1.3.6.1.2.1.31.1.1.1.6"          # 64-bit counters
+OID_IF_OUT = "1.3.6.1.2.1.31.1.1.1.10"
+OID_IF_IN32 = "1.3.6.1.2.1.2.2.1.10"
+OID_IF_OUT32 = "1.3.6.1.2.1.2.2.1.16"
+OID_IF_SPEED = "1.3.6.1.2.1.31.1.1.1.15"      # Mbit/s
+OID_IF_IN_ERR = "1.3.6.1.2.1.2.2.1.14"
+OID_IF_OUT_ERR = "1.3.6.1.2.1.2.2.1.20"
+OID_HR_CPU = "1.3.6.1.2.1.25.3.3.1.2"
+OID_CISCO_CPU = "1.3.6.1.4.1.9.9.109.1.1.1.1.8"
+OID_CISCO_MEM_USED = "1.3.6.1.4.1.9.9.48.1.1.1.5"
+OID_CISCO_MEM_FREE = "1.3.6.1.4.1.9.9.48.1.1.1.6"
+
+_previous = {}          # target id -> {ifIndex: (time, in, out, errors)}
+
+
+class SnmpError(Exception):
+    pass
+
+
+# ── SNMP ─────────────────────────────────────────────────────────────────
+
+def snmp_conf(profile):
+    """net-snmp client config. Written to a private file so passwords never appear in `ps`."""
+    def quoted(value):
+        value = str(value)
+        if "\n" in value or '"' in value:
+            raise SnmpError("passwords must not contain quotes or new lines")
+        return f'"{value}"'
+    if str(profile.get("version", "3")) == "2c":
+        return f"defVersion 2c\ndefCommunity {quoted(profile.get('community', ''))}\n"
+    return ("defVersion 3\n"
+            f"defSecurityName {quoted(profile.get('username', ''))}\n"
+            "defSecurityLevel authPriv\n"
+            f"defAuthType {profile.get('auth_protocol', 'SHA')}\n"
+            f"defAuthPassphrase {quoted(profile.get('auth_password', ''))}\n"
+            f"defPrivType {profile.get('priv_protocol', 'AES')}\n"
+            f"defPrivPassphrase {quoted(profile.get('priv_password', ''))}\n")
+
+
+def parse_walk(text, root):
+    """`-Oqne` output -> {index: value}."""
+    out = {}
+    prefix = "." + root + "."
+    for line in text.splitlines():
+        oid, _, value = line.partition(" ")
+        if oid.startswith(prefix):
+            out[oid[len(prefix):]] = value.strip().strip('"')
+    return out
+
+
+class Snmp:
+    def __init__(self, address, port, profile):
+        host = f"udp6:[{address}]" if ":" in address else address
+        self.agent = f"{host}:{port or 161}"
+        self.dir = tempfile.TemporaryDirectory(prefix="cloudops-snmp-")
+        with open(os.path.join(self.dir.name, "snmp.conf"), "w") as fh:
+            fh.write(snmp_conf(profile))
+        self.env = dict(os.environ, SNMPCONFPATH=self.dir.name, MIBS="")
+
+    def _run(self, tool, oid):
+        try:
+            done = subprocess.run([tool, "-Oqnet" if tool == "snmpget" else "-Oqne", "-t", "3", "-r", "1",
+                                   self.agent, "." + oid], capture_output=True, timeout=60, env=self.env)
+        except FileNotFoundError:
+            raise SnmpError(f"{tool} is not installed (install net-snmp)")
+        except subprocess.TimeoutExpired:
+            raise SnmpError("timed out")
+        if done.returncode:
+            raise SnmpError((done.stderr.decode("utf-8", "replace").strip().splitlines() or ["no response"])[0][:200])
+        return done.stdout.decode("utf-8", "replace")
+
+    def get(self, oid):
+        value = self._run("snmpget", oid).partition(" ")[2].strip().strip('"')
+        return None if value.startswith("No Such") else value
+
+    def walk(self, oid):
+        try:
+            return parse_walk(self._run("snmpbulkwalk", oid), oid)
+        except SnmpError:
+            return {}
+
+    def close(self):
+        self.dir.cleanup()
+
+
+def to_int(value):
+    match = re.match(r"^-?\d+", str(value or "").strip())
+    return int(match.group()) if match else None
+
+
+def average(values):
+    numbers = [n for n in (to_int(v) for v in values) if n is not None]
+    return round(sum(numbers) / len(numbers), 2) if numbers else None
+
+
+def port_rates(before, now, speed_mbps):
+    """(time, in_octets, out_octets, errors) twice -> rates. A counter that went backwards (reboot, wrap) is skipped."""
+    out = {}
+    seconds = now[0] - before[0]
+    if seconds <= 0:
+        return out
+    for key, index in (("in", 1), ("out", 2)):
+        if before[index] is None or now[index] is None or now[index] < before[index]:
+            continue
+        bps = (now[index] - before[index]) * 8 / seconds
+        out[f"{key}_bps"] = round(bps, 2)
+        if speed_mbps:
+            out[f"{key}_util_pct"] = round(min(100.0, bps / (speed_mbps * 1_000_000) * 100), 2)
+    if before[3] is not None and now[3] is not None and now[3] >= before[3]:
+        out["errors_per_min"] = round((now[3] - before[3]) * 60 / seconds, 2)
+    return out
+
+
+def poll_snmp(target, profile):
+    snmp = Snmp(target["address"], target.get("port"), profile)
+    try:
+        uptime = to_int(snmp.get(OID_UPTIME))          # raises when the device does not answer
+        metrics = {}
+        if uptime is not None:
+            metrics["net_uptime_seconds"] = uptime // 100
+        info = (snmp.get(OID_DESCR) or "").replace("\n", " ")[:255]
+
+        cpu = average(snmp.walk(OID_CISCO_CPU).values())
+        if cpu is None:
+            cpu = average(snmp.walk(OID_HR_CPU).values())
+        if cpu is not None:
+            metrics["net_cpu_percent"] = cpu
+        used = sum(to_int(v) or 0 for v in snmp.walk(OID_CISCO_MEM_USED).values())
+        free = sum(to_int(v) or 0 for v in snmp.walk(OID_CISCO_MEM_FREE).values())
+        if used + free > 0:
+            metrics["net_mem_used_percent"] = round(used * 100 / (used + free), 2)
+
+        names = snmp.walk(OID_IF_NAME) or snmp.walk(OID_IF_DESCR)
+        admin, oper, speed = snmp.walk(OID_IF_ADMIN), snmp.walk(OID_IF_OPER), snmp.walk(OID_IF_SPEED)
+        ins = snmp.walk(OID_IF_IN) or snmp.walk(OID_IF_IN32)
+        outs = snmp.walk(OID_IF_OUT) or snmp.walk(OID_IF_OUT32)
+        err_in, err_out = snmp.walk(OID_IF_IN_ERR), snmp.walk(OID_IF_OUT_ERR)
+
+        only = profile.get("ports")                    # optional regex to pick ports
+        now, state, ports = time.time(), {}, []
+        before = _previous.get(target["id"], {})
+        for index in sorted(names, key=lambda i: to_int(i) or 0):
+            name = names[index]
+            if to_int(admin.get(index)) != 1 or re.match(r"(?i)^(lo|null|loopback)", name):
+                continue                               # administratively shut or virtual
+            if only and not re.search(only, name):
+                continue
+            errors = [to_int(err_in.get(index)), to_int(err_out.get(index))]
+            state[index] = (now, to_int(ins.get(index)), to_int(outs.get(index)),
+                            None if None in errors else sum(errors))
+            port = {"name": name, "up": to_int(oper.get(index)) == 1, "speed_mbps": to_int(speed.get(index))}
+            if index in before:
+                port.update(port_rates(before[index], state[index], port["speed_mbps"]))
+            ports.append(port)
+        _previous[target["id"]] = state
+        return {"ok": True, "info": info, "metrics": metrics, "ports": ports[:128]}
+    finally:
+        snmp.close()
+
+
+# ── service checks ───────────────────────────────────────────────────────
+
+def parse_ping(text):
+    """Linux ping summary -> (loss percent, average ms or None)."""
+    loss = re.search(r"([\d.]+)% packet loss", text)
+    rtt = re.search(r"= [\d.]+/([\d.]+)/", text)
+    return (float(loss.group(1)) if loss else 100.0, float(rtt.group(1)) if rtt else None)
+
+
+def check_ping(target):
+    done = subprocess.run(["ping", "-n", "-c", "4", "-W", "2", "--", target["address"]],
+                          capture_output=True, timeout=30, env=dict(os.environ, LC_ALL="C"))
+    loss, latency = parse_ping(done.stdout.decode("utf-8", "replace"))
+    metrics = {"check_packet_loss_pct": loss}
+    if latency is not None:
+        metrics["check_latency_ms"] = latency
+    return {"ok": loss < 100, "metrics": metrics, "error": None if loss < 100 else "no ping reply"}
+
+
+def check_tcp(target):
+    start = time.time()
+    with socket.create_connection((target["address"], int(target["port"])), timeout=5):
+        pass
+    return {"ok": True, "metrics": {"check_latency_ms": round((time.time() - start) * 1000, 2)}}
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def tls_context(ca_file=None):
+    """System trust store, plus the site's own CA / self-signed certificates when "ca_file" is configured."""
+    context = ssl.create_default_context()
+    if ca_file:
+        context.load_verify_locations(cafile=ca_file)
+    return context
+
+
+def cert_days_left(host, port, context):
+    """Days until the certificate expires."""
+    with socket.create_connection((host, port), timeout=5) as raw, context.wrap_socket(raw, server_hostname=host) as tls:
+        expires = ssl.cert_time_to_seconds(tls.getpeercert()["notAfter"])
+    return max(0, int((expires - time.time()) // 86400))
+
+
+def check_http(target, ca_file=None):
+    url = target["address"]
+    # Internal checks go direct, never through the proxy used to reach the hub.
+    context = tls_context(ca_file)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect(),
+                                         urllib.request.HTTPSHandler(context=context))
+    start = time.time()
+    try:
+        with opener.open(url, timeout=10) as response:
+            status = response.status
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+    except urllib.error.URLError as exc:
+        reason = str(exc.reason)
+        out = {"ok": False, "error": reason[:200], "metrics": {}}
+        if "certificate has expired" in reason:
+            out["metrics"]["check_cert_days_left"] = 0
+        return out
+    metrics = {"check_latency_ms": round((time.time() - start) * 1000, 2)}
+    parts = urlsplit(url)
+    if parts.scheme == "https":
+        days = cert_days_left(parts.hostname, parts.port or 443, context)
+        metrics["check_cert_days_left"] = days
+    ok = status < 400
+    return {"ok": ok, "metrics": metrics, "error": None if ok else f"HTTP {status}"}
+
+
+def run_target(target, config):
+    try:
+        if target["kind"] == "snmp":
+            name = target.get("credential_profile") or "default"
+            profile = config.get("profiles", {}).get(name)
+            if not profile:
+                raise SnmpError(f"credential profile '{name}' is not in the collector config")
+            result = poll_snmp(target, profile)
+        elif target["kind"] == "http":
+            result = check_http(target, config.get("ca_file"))
+        else:
+            result = {"ping": check_ping, "tcp": check_tcp}[target["kind"]](target)
+    except Exception as exc:                            # one bad target never stops the others
+        result = {"ok": False, "error": str(exc)[:200] or exc.__class__.__name__}
+    result["id"] = target["id"]
+    return result
+
+
+# ── hub ──────────────────────────────────────────────────────────────────
+
+def hub_request(config, path, body=None, token=None):
+    request = urllib.request.Request(config["hub_url"].rstrip("/") + path,
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json",
+                                              **({"Authorization": f"Bearer {token}"} if token else {})})
+    with urllib.request.urlopen(request, timeout=30) as response:      # honours HTTPS_PROXY
+        return json.loads(response.read())
+
+
+def batches(results, limit=MAX_REPORT_BYTES):
+    """Split results so each report body stays under the hub's size limit."""
+    batch, size = [], 0
+    for result in results:
+        length = len(json.dumps(result)) + 2
+        if batch and size + length > limit:
+            yield batch
+            batch, size = [], 0
+        batch.append(result)
+        size += length
+    if batch:
+        yield batch
+
+
+def require_https(url, insecure):
+    if not url.startswith("https://") and not insecure:
+        sys.exit("The hub URL must start with https:// (use --insecure-dev only on a test system)")
+
+
+def load_config():
+    try:
+        with open(CONFIG_PATH) as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        return {"profiles": {}}
+
+
+def save_config(config):
+    os.makedirs(os.path.dirname(CONFIG_PATH) or ".", exist_ok=True)
+    fd = os.open(CONFIG_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(config, fh, indent=2)
+
+
+def enroll(config, hub, key, insecure):
+    require_https(hub, insecure)
+    config["hub_url"], config["insecure_dev"] = hub, insecure
+    reply = hub_request(config, "/api/host-agents/enroll", {
+        "enrollment_key": key, "hostname": "collector-" + socket.gethostname(), "os": "linux",
+        "arch": platform.machine() or "unknown", "agent_version": VERSION})
+    config["token"] = reply["agent_token"]
+    config.setdefault("profiles", {}).setdefault("default", {
+        "version": "3", "username": "CHANGE-ME", "auth_protocol": "SHA", "auth_password": "CHANGE-ME",
+        "priv_protocol": "AES", "priv_password": "CHANGE-ME"})
+    save_config(config)
+    print(f"Enrolled. Edit the SNMP login in {CONFIG_PATH}")
+
+
+def cycle(config, send=True):
+    targets = hub_request(config, "/api/onprem/collector/targets", token=config["token"])["targets"]
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        results = list(pool.map(lambda t: run_target(t, config), targets))
+    if send:
+        for batch in batches(results):
+            hub_request(config, "/api/onprem/collector/report", {"results": batch}, token=config["token"])
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description="CloudOps site collector")
+    parser.add_argument("--hub")
+    parser.add_argument("--enroll", metavar="KEY")
+    parser.add_argument("--insecure-dev", action="store_true", help="allow http:// (test systems only)")
+    parser.add_argument("--test", action="store_true", help="poll once and print; send nothing")
+    args = parser.parse_args()
+    config = load_config()
+    if args.enroll:
+        if not args.hub:
+            sys.exit("--enroll needs --hub")
+        return enroll(config, args.hub, args.enroll, args.insecure_dev)
+    if not config.get("token"):
+        sys.exit("Not enrolled yet. Run with --hub and --enroll first.")
+    require_https(config["hub_url"], config.get("insecure_dev"))
+    if args.test:
+        print(json.dumps(cycle(config, send=False), indent=2))
+        return
+    while True:
+        started = time.time()
+        try:
+            config = load_config()                     # credential edits apply without a restart
+            results = cycle(config)
+            print(f"reported {len(results)} targets, {sum(not r['ok'] for r in results)} failing", flush=True)
+        except Exception as exc:
+            print(f"cycle failed: {exc}", file=sys.stderr, flush=True)
+        time.sleep(max(5, INTERVAL - (time.time() - started)))
+
+
+if __name__ == "__main__":
+    main()

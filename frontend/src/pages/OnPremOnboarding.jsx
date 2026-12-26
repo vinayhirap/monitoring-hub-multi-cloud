@@ -73,7 +73,7 @@ export default function OnPremOnboarding({ tabs }) {
         {tabs}
         <div className="onboard-hero">
           <h1>Onboard <span className="hl">On-Prem Project</span></h1>
-          <p>Register a project or site, then install the CloudOps agent on each of its servers</p>
+          <p>Register a project or site, then connect its servers and network. <Link to="/onprem" className="ob-success-link">See the setup guide</Link></p>
         </div>
 
         {agentsOff && (

@@ -1,0 +1,23 @@
+.op-page { padding: 20px 24px; color: var(--ink-1); display: flex; flex-direction: column; gap: 14px; }
+.op-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+.op-head p, .op-guide p, .op-empty { color: var(--ink-2); }
+.op-bar, .op-actions, .op-row-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.op-up { color: var(--ok-fg, #22c55e); } .op-down { color: var(--crit-fg); }
+.op-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; padding: 14px; background: var(--surface-1); border: 1px solid var(--line-2); border-radius: var(--radius-lg); }
+.op-form label { display: flex; flex-direction: column; gap: 4px; }
+.op-form label.op-check { flex-direction: row; align-items: center; }
+.op-actions { grid-column: 1 / -1; justify-content: flex-end; }
+.op-scroll { overflow-x: auto; }
+.op-table { width: 100%; border-collapse: collapse; font-size: var(--fs-dense); }
+.op-table th, .op-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line-1); vertical-align: top; }
+.op-table small, .op-form small { display: block; color: var(--ink-3); }
+.op-state { font-weight: 600; } .op-state.op-up { color: var(--ok-fg, #22c55e); } .op-state.op-down { color: var(--crit-fg); }
+.op-state.op-stale, .op-state.op-waiting { color: var(--warn-fg); } .op-state.op-off { color: var(--ink-3); }
+.op-warn { padding: 10px 12px; background: var(--warn-bg); color: var(--warn-fg); border: 1px solid var(--warn-line); border-radius: var(--radius); }
+.op-error { color: var(--crit-fg); }
+.op-guide details { border: 1px solid var(--line-2); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 8px; }
+.op-guide summary { cursor: pointer; font-weight: 600; }
+.op-pick { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.op-code { display: flex; gap: 8px; align-items: flex-start; }
+.op-code pre { flex: 1; overflow-x: auto; background: var(--surface-2); padding: 10px; border-radius: var(--radius); font-family: var(--font-data); font-size: var(--fs-dense); }
+.op-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

@@ -879,6 +879,7 @@ def delete_account(account_id: int, current_user: dict = Depends(require_permiss
         cursor.execute("UPDATE host_agents SET status = 'revoked', resource_id = NULL WHERE aws_account_id = %s",
                        (account_id,))
         cursor.execute("UPDATE host_agent_enrollment_keys SET revoked = 1 WHERE aws_account_id = %s", (account_id,))
+        cursor.execute("DELETE FROM onprem_targets WHERE aws_account_id = %s", (account_id,))
 
         conn.commit()
     except HTTPException:

@@ -115,7 +115,10 @@ def _register_series(cur, account_id, resource_type, stored, base):
 # Only per-mount / per-interface series need registering, copying the account's own base threshold (values AND
 # enabled state), so /data alerts exactly when / does.
 ONPREM_LABELLED = ("disk_used_percent", "host_disk_inodes_used_percent",
-                   "host_net_rx_bytes_per_s", "host_net_tx_bytes_per_s")
+                   "host_net_rx_bytes_per_s", "host_net_tx_bytes_per_s",
+                   # network device ports, reported by the site collector (app/api/onprem.py)
+                   "net_if_down_pct", "net_if_in_util_pct", "net_if_out_util_pct", "net_if_errors_per_min",
+                   "net_if_in_bps", "net_if_out_bps")
 SQL_PROVIDER = "SELECT provider FROM aws_accounts WHERE id = %s"
 SQL_ONPREM_CLONE = (
     "INSERT IGNORE INTO metric_catalog (service, namespace, display_service, metric_name, statistic, unit, "
@@ -164,7 +167,10 @@ def ensure_host_metrics_registered(account_id, resource_type, stored_names=()):
     series_todo = {}
     for n in stored_names:
         # disk_used_percent__<mount> is not in CATALOG (CWAgent owns it on AWS) but on-prem has no other source.
-        b = series_base(n) or ("disk_used_percent" if str(n).startswith("disk_used_percent__") else None)
+        b = series_base(n)
+        head = str(n).partition("__")[0]
+        if not b and "__" in str(n) and head in ONPREM_LABELLED:
+            b = head
         if b and (account_id, resource_type, n) not in _SERIES_DONE:
             series_todo[n] = b
     if not base_todo and not series_todo:

@@ -30,6 +30,7 @@ const EmailCenter = lazyWithRetry(() => import("./pages/EmailCenter"));
 const EscalationPolicies = lazyWithRetry(() => import("./pages/EscalationPolicies"));
 const Environments = lazyWithRetry(() => import("./pages/Environments"));
 const HostAgents = lazyWithRetry(() => import("./pages/HostAgents"));
+const OnPremMonitoring = lazyWithRetry(() => import("./pages/OnPremMonitoring"));
 const SyntheticChecks = lazyWithRetry(() => import("./pages/SyntheticChecks"));
 const Slos = lazyWithRetry(() => import("./pages/Slos"));
 const SecurityFindings = lazyWithRetry(() => import("./pages/SecurityFindings"));
@@ -94,6 +95,7 @@ function RequireAuth({ children }) {
 const ROUTE_ACCESS = {
   "overview":            { roles: ["admin","editor","viewer"] },
   "alerts":              { roles: ["admin","editor","viewer"] },
+  "onprem":              { roles: ["admin","editor","viewer"], perm: "hostagents.view" },
   "onboarding":          { roles: ["admin","editor"],          perm: "accounts.onboard" },
   "access":              { roles: ["admin","editor","viewer"], perm: "users.view" },
   "compliance":          { roles: ["admin","editor","viewer"], perm: "environments.view" },
@@ -155,6 +157,7 @@ function AppRoutes() {
         <Route path="escalation-policies"       element={<RequireAccess path="escalation-policies"><EscalationPolicies /></RequireAccess>} />
         <Route path="environments"              element={<RequireAccess path="environments"><Environments /></RequireAccess>} />
         <Route path="host-agents"               element={<RequireAccess path="host-agents"><HostAgents /></RequireAccess>} />
+        <Route path="onprem"                    element={<RequireAccess path="onprem"><OnPremMonitoring /></RequireAccess>} />
         <Route path="synthetic-checks"          element={<RequireAccess path="synthetic-checks"><SyntheticChecks /></RequireAccess>} />
         <Route path="slos"                      element={<RequireAccess path="slos"><Slos /></RequireAccess>} />
         <Route path="security-findings"         element={<RequireAccess path="security-findings"><SecurityFindings /></RequireAccess>} />

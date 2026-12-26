@@ -1,0 +1,401 @@
+"""On-prem network devices and service checks.
+
+Two audiences:
+  * the UI (session auth, hostagents.view / hostagents.manage, account-scoped) manages targets;
+  * the site collector (the same Bearer token as a host agent, enrolled into an on-prem project) fetches its
+    target list and reports readings.
+Readings go into the ordinary resources / metrics / metric_history tables, so charts, thresholds, alerts and
+notifications treat them like any other resource. SNMP credentials never reach this server.
+"""
+import json
+import logging
+import math
+import re
+from datetime import datetime
+from typing import Optional
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
+
+from app.auth.authorization import get_accessible_account_ids
+from app.auth.permissions import require_permission
+from app.db import get_connection
+from app.hostagents import settings
+from app.hostagents.ingest import _authenticate, _bearer, _rate_limit, _read_capped
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/onprem", tags=["On-Prem"])
+
+COLLECTOR_DIR_NAME = "collector"
+MAX_TARGETS_PER_PROJECT = 500
+MAX_PORTS = 128
+HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._:-]{0,253}[A-Za-z0-9])?$")
+RESOURCE_TYPE = {"snmp": "netdevice", "ping": "netcheck", "tcp": "netcheck", "http": "netcheck"}
+DEVICE_METRICS = ("net_cpu_percent", "net_mem_used_percent", "net_uptime_seconds")
+CHECK_METRICS = ("check_latency_ms", "check_packet_loss_pct", "check_cert_days_left")
+PORT_METRICS = {"in_bps": "net_if_in_bps", "out_bps": "net_if_out_bps", "in_util_pct": "net_if_in_util_pct",
+                "out_util_pct": "net_if_out_util_pct", "errors_per_min": "net_if_errors_per_min"}
+
+
+def _require_enabled():
+    if not settings.enabled():
+        raise HTTPException(404, "Not Found")
+
+
+# ── validation ───────────────────────────────────────────────────────────
+
+class TargetBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    aws_account_id: int = Field(ge=1)
+    kind: str = Field(pattern="^(snmp|ping|tcp|http)$")
+    name: str = Field(min_length=1, max_length=100)
+    address: str = Field(min_length=1, max_length=255)
+    port: Optional[int] = Field(default=None, ge=1, le=65535)
+    credential_profile: Optional[str] = Field(default=None, max_length=50, pattern=r"^[A-Za-z0-9_-]*$")
+    enabled: bool = True
+
+
+def clean_target(body: TargetBody) -> dict:
+    """Normalised column values, or HTTP 400. Link-local addresses (cloud metadata) are refused."""
+    name, address = body.name.strip(), body.address.strip()
+    if not name:
+        raise HTTPException(400, "Name is required")
+    if body.kind == "http":
+        parts = urlsplit(address)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+            raise HTTPException(400, "Enter a full http:// or https:// URL without a username or password")
+        host = parts.hostname
+    else:
+        host = address
+    if not HOSTNAME_RE.match(host):
+        raise HTTPException(400, "Enter a hostname or IP address")
+    if host.startswith("169.254.") or host.lower().startswith("fe80:"):
+        raise HTTPException(400, "Link-local addresses are not allowed")
+    if body.kind == "tcp" and not body.port:
+        raise HTTPException(400, "A port is required for a TCP check")
+    return {"kind": body.kind, "name": name, "address": address,
+            "port": body.port if body.kind in ("tcp", "snmp") else None,
+            "credential_profile": (body.credential_profile or "default") if body.kind == "snmp" else None,
+            "enabled": 1 if body.enabled else 0}
+
+
+def port_key(name: str) -> str:
+    """'GigabitEthernet0/1' -> 'GigabitEthernet0-1'. Safe inside a metric name and short enough for it."""
+    return re.sub(r"[^A-Za-z0-9.]+", "-", str(name)).strip("-")[-60:]
+
+
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) and 0 <= value < 1e16 else None
+
+
+def cert_level(days_left):
+    return 100.0 if days_left < 7 else 50.0 if days_left < 30 else 0.0
+
+
+def derive_samples(kind: str, result: dict, previous_ports: list):
+    """One collector result -> ({metric_name: value}, port table). Pure, so it is unit tested."""
+    ok = bool(result.get("ok"))
+    raw = result.get("metrics") if isinstance(result.get("metrics"), dict) else {}
+    samples = {"net_unreachable_pct" if kind == "snmp" else "check_failed_pct": 0.0 if ok else 100.0}
+    for name in (DEVICE_METRICS if kind == "snmp" else CHECK_METRICS):
+        value = _number(raw.get(name))
+        if value is not None:
+            samples[name] = value
+    if "check_cert_days_left" in samples:
+        samples["check_cert_expiring"] = cert_level(samples["check_cert_days_left"])
+    if kind != "snmp" or not ok:
+        return samples, previous_ports
+
+    seen_up = {p["name"]: p.get("seen_up", False) for p in previous_ports}
+    ports = []
+    for item in (result.get("ports") or [])[:MAX_PORTS]:
+        if not isinstance(item, dict) or not port_key(item.get("name", "")):
+            continue
+        name, up = str(item["name"])[:100], bool(item.get("up"))
+        row = {"name": name, "up": up, "seen_up": up or seen_up.get(name, False),
+               "speed_mbps": _number(item.get("speed_mbps"))}
+        key = port_key(name)
+        # A port that has never been up (nothing plugged in) must not alert forever.
+        if row["seen_up"]:
+            samples[f"net_if_down_pct__{key}"] = 0.0 if up else 100.0
+        for field, metric in PORT_METRICS.items():
+            value = _number(item.get(field))
+            if value is not None:
+                row[field] = round(value, 2)
+                samples[f"{metric}__{key}"] = value
+        ports.append(row)
+    return samples, ports
+
+
+# ── UI routes ────────────────────────────────────────────────────────────
+
+def _check_scope(user, account_id):
+    accessible = get_accessible_account_ids(user)
+    if accessible is not None and account_id not in accessible:
+        raise HTTPException(403, "You do not have access to this project")
+
+
+def _require_onprem_project(cur, account_id):
+    cur.execute("SELECT 1 AS x FROM aws_accounts WHERE id = %s AND provider = 'onprem' AND status = 'active'",
+                (account_id,))
+    if not cur.fetchone():
+        raise HTTPException(400, "Choose an active on-prem project")
+
+
+def _run(work, commit=False):
+    conn = get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        try:
+            out = work(cur)
+            if commit:
+                conn.commit()
+            return out
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cur.close()
+    finally:
+        conn.close()
+
+
+def _public(row):
+    row = dict(row)
+    try:
+        row["ports"] = json.loads(row.pop("ports_json", None) or "[]")
+    except ValueError:
+        row["ports"] = []
+    if row.get("last_checked_at"):
+        row["last_checked_at"] = row["last_checked_at"].isoformat() + "Z"
+    row.pop("created_at", None)
+    row["resource_type"] = RESOURCE_TYPE[row["kind"]]
+    row["resource_id"] = f"{row['resource_type']}:{row['id']}"
+    return row
+
+
+@router.get("/targets")
+def list_targets(current_user: dict = Depends(require_permission("hostagents.view"))):
+    _require_enabled()
+    accessible = get_accessible_account_ids(current_user)
+
+    def work(cur):
+        cur.execute("SELECT t.*, a.account_name, a.default_region AS site FROM onprem_targets t "
+                    "JOIN aws_accounts a ON a.id = t.aws_account_id AND a.status = 'active' "
+                    "ORDER BY a.account_name, t.name")
+        return [_public(r) for r in cur.fetchall() if accessible is None or r["aws_account_id"] in accessible]
+    return _run(work)
+
+
+def _register_alerting(account_id, resource_type):
+    """Selects the default metrics and creates their thresholds. Additive: never re-enables what a user turned off."""
+    try:
+        from app.api.metric_catalog import enable_metrics_for_services
+        enable_metrics_for_services(account_id, {resource_type}, provider="onprem", source="discovered")
+    except Exception as e:
+        logger.warning("on-prem alert defaults failed [account %s, %s]: %s", account_id, resource_type, e)
+
+
+@router.post("/targets")
+def create_target(body: TargetBody, current_user: dict = Depends(require_permission("hostagents.manage"))):
+    _require_enabled()
+    _check_scope(current_user, body.aws_account_id)
+    row = clean_target(body)
+
+    def work(cur):
+        _require_onprem_project(cur, body.aws_account_id)
+        cur.execute("SELECT COUNT(*) AS n FROM onprem_targets WHERE aws_account_id = %s", (body.aws_account_id,))
+        if cur.fetchone()["n"] >= MAX_TARGETS_PER_PROJECT:
+            raise HTTPException(400, f"A project can hold {MAX_TARGETS_PER_PROJECT} devices and checks")
+        cur.execute("SELECT 1 AS x FROM onprem_targets WHERE aws_account_id = %s AND name = %s",
+                    (body.aws_account_id, row["name"]))
+        if cur.fetchone():
+            raise HTTPException(409, "That name is already used in this project")
+        cur.execute("INSERT INTO onprem_targets (aws_account_id, kind, name, address, port, credential_profile, enabled) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s)", (body.aws_account_id, row["kind"], row["name"],
+                    row["address"], row["port"], row["credential_profile"], row["enabled"]))
+        return {"id": cur.lastrowid}
+    out = _run(work, commit=True)
+    _register_alerting(body.aws_account_id, RESOURCE_TYPE[row["kind"]])
+    return out
+
+
+def remove_resource(cur, account_id, resource_type, resource_id):
+    cur.execute("SELECT id FROM resources WHERE aws_account_id = %s AND resource_type = %s AND resource_id = %s",
+                (account_id, resource_type, resource_id))
+    found = cur.fetchone()
+    if not found:
+        return
+    rid = found["id"]
+    # alerts.resource_id is the external text id; metrics / metric_history use the numeric resources.id
+    cur.execute("UPDATE alerts SET status = 'resolved', resolved_at = UTC_TIMESTAMP(), "
+                "resolution_reason = 'target_removed' "
+                "WHERE aws_account_id = %s AND resource_id = %s AND status <> 'resolved'", (account_id, resource_id))
+    cur.execute("DELETE FROM metrics WHERE resource_id = %s", (rid,))
+    cur.execute("DELETE FROM metric_history WHERE resource_id = %s", (rid,))
+    cur.execute("DELETE FROM resources WHERE id = %s", (rid,))
+
+
+@router.put("/targets/{target_id}")
+def update_target(target_id: int, body: TargetBody,
+                  current_user: dict = Depends(require_permission("hostagents.manage"))):
+    _require_enabled()
+    _check_scope(current_user, body.aws_account_id)
+    row = clean_target(body)
+
+    def work(cur):
+        cur.execute("SELECT aws_account_id, kind FROM onprem_targets WHERE id = %s", (target_id,))
+        old = cur.fetchone()
+        if not old or old["aws_account_id"] != body.aws_account_id:
+            raise HTTPException(404, "Not found")
+        if old["kind"] != row["kind"]:
+            raise HTTPException(400, "The type cannot change. Delete it and add a new one.")
+        cur.execute("SELECT 1 AS x FROM onprem_targets WHERE aws_account_id = %s AND name = %s AND id <> %s",
+                    (body.aws_account_id, row["name"], target_id))
+        if cur.fetchone():
+            raise HTTPException(409, "That name is already used in this project")
+        cur.execute("UPDATE onprem_targets SET name = %s, address = %s, port = %s, credential_profile = %s, "
+                    "enabled = %s WHERE id = %s", (row["name"], row["address"], row["port"],
+                    row["credential_profile"], row["enabled"], target_id))
+        if not row["enabled"]:
+            kind = RESOURCE_TYPE[row["kind"]]
+            remove_resource(cur, body.aws_account_id, kind, f"{kind}:{target_id}")
+        return {"id": target_id}
+    return _run(work, commit=True)
+
+
+@router.delete("/targets/{target_id}")
+def delete_target(target_id: int, current_user: dict = Depends(require_permission("hostagents.manage"))):
+    _require_enabled()
+
+    def work(cur):
+        cur.execute("SELECT aws_account_id, kind FROM onprem_targets WHERE id = %s", (target_id,))
+        old = cur.fetchone()
+        if not old:
+            raise HTTPException(404, "Not found")
+        _check_scope(current_user, old["aws_account_id"])
+        kind = RESOURCE_TYPE[old["kind"]]
+        remove_resource(cur, old["aws_account_id"], kind, f"{kind}:{target_id}")
+        cur.execute("DELETE FROM onprem_targets WHERE id = %s", (target_id,))
+        return {"status": "deleted"}
+    return _run(work, commit=True)
+
+
+# ── collector routes ─────────────────────────────────────────────────────
+
+async def _collector(request: Request) -> dict:
+    _require_enabled()
+    agent = await run_in_threadpool(_authenticate, _bearer(request))
+    if not agent:
+        raise HTTPException(401, "invalid or missing agent token")
+    if agent.get("provider") != "onprem":
+        raise HTTPException(403, "this token does not belong to an on-prem project")
+    await run_in_threadpool(_rate_limit, agent["host_agent_id"])
+    return agent
+
+
+@router.get("/collector/targets")
+async def collector_targets(request: Request):
+    agent = await _collector(request)
+
+    def work(cur):
+        cur.execute("SELECT id, kind, address, port, credential_profile FROM onprem_targets "
+                    "WHERE aws_account_id = %s AND enabled = 1 ORDER BY id", (agent["aws_account_id"],))
+        rows = cur.fetchall()
+        _touch(cur, agent)
+        return {"targets": rows}
+    return await run_in_threadpool(_run, work, True)
+
+
+def _touch(cur, agent):
+    cur.execute("UPDATE host_agents SET last_seen_at = UTC_TIMESTAMP() WHERE id = %s AND status = 'active'",
+                (agent["host_agent_id"],))
+    cur.execute("UPDATE aws_accounts SET last_synced_at = NOW() WHERE id = %s", (agent["aws_account_id"],))
+
+
+def store_result(cur, account_id, target, result, now):
+    """Returns (resource_type, series names) so the caller can register per-port thresholds after commit."""
+    try:
+        previous = json.loads(target.get("ports_json") or "[]")
+    except ValueError:
+        previous = []
+    samples, ports = derive_samples(target["kind"], result, previous)
+    kind = RESOURCE_TYPE[target["kind"]]
+    resource_id = f"{kind}:{target['id']}"
+    cur.execute("INSERT INTO resources (aws_account_id, resource_type, resource_id, name, tags, last_seen_at) "
+                "VALUES (%s, %s, %s, %s, %s, NOW()) ON DUPLICATE KEY UPDATE name = VALUES(name), "
+                "tags = VALUES(tags), last_seen_at = NOW()",
+                (account_id, kind, resource_id, target["name"],
+                 json.dumps({"_address": target["address"], "_check": target["kind"]})))
+    cur.execute("SELECT id FROM resources WHERE aws_account_id = %s AND resource_type = %s AND resource_id = %s",
+                (account_id, kind, resource_id))
+    rid = cur.fetchone()["id"]
+    rows = [(rid, name, round(value, 4), now) for name, value in sorted(samples.items())]
+    cur.executemany("INSERT INTO metrics (resource_id, metric_name, metric_value, metric_timestamp) "
+                    "VALUES (%s, %s, %s, %s) ON DUPLICATE KEY UPDATE metric_value = VALUES(metric_value), "
+                    "metric_timestamp = VALUES(metric_timestamp)", rows)
+    cur.executemany("INSERT INTO metric_history (resource_id, metric_name, metric_value, metric_timestamp) "
+                    "VALUES (%s, %s, %s, %s) ON DUPLICATE KEY UPDATE metric_value = VALUES(metric_value)", rows)
+    info = result.get("info")
+    cur.execute("UPDATE onprem_targets SET last_ok = %s, last_error = %s, last_checked_at = %s, "
+                "info = COALESCE(%s, info), ports_json = %s WHERE id = %s",
+                (1 if result.get("ok") else 0, str(result.get("error") or "")[:255] or None, now,
+                 str(info)[:255] if info else None, json.dumps(ports), target["id"]))
+    return kind, list(samples)
+
+
+@router.post("/collector/report")
+async def collector_report(request: Request):
+    agent = await _collector(request)
+    try:
+        body = json.loads(await _read_capped(request))
+        results = body["results"]
+        assert isinstance(results, list) and len(results) <= MAX_TARGETS_PER_PROJECT
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "body must be JSON with a 'results' list")
+    return await run_in_threadpool(process_report, agent, results)
+
+
+def process_report(agent, results):
+    account_id, now = agent["aws_account_id"], datetime.utcnow().replace(microsecond=0)
+    series = {}
+
+    def work(cur):
+        cur.execute("SELECT * FROM onprem_targets WHERE aws_account_id = %s AND enabled = 1", (account_id,))
+        targets = {t["id"]: t for t in cur.fetchall()}
+        accepted = 0
+        for result in results:
+            target = targets.get(result.get("id")) if isinstance(result, dict) else None
+            if not target:                       # another project's id, or deleted since the collector asked
+                continue
+            kind, names = store_result(cur, account_id, target, result, now)
+            series.setdefault(kind, set()).update(names)
+            accepted += 1
+        _touch(cur, agent)
+        return accepted
+    accepted = _run(work, commit=True)
+
+    from app.hostagents.catalog import ensure_host_metrics_registered
+    for kind, names in series.items():
+        ensure_host_metrics_registered(account_id, kind, sorted(names))
+    return {"accepted": accepted}
+
+
+# ── collector download (no secrets in these files) ───────────────────────
+
+@router.get("/collector/{filename}")
+def download(filename: str):
+    _require_enabled()
+    if filename not in ("cloudops_collector.py", "install.sh"):
+        raise HTTPException(404, "Not Found")
+    import pathlib
+    path = pathlib.Path(__file__).resolve().parents[2] / COLLECTOR_DIR_NAME / filename
+    return FileResponse(path, media_type="text/plain", filename=filename)

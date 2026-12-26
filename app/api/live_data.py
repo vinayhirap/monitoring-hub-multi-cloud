@@ -618,7 +618,7 @@ def _build_base_accounts():
             "account_name":     acc["account_name"],
             "account_id":       acc["account_id"],
             "provider":         acc.get("provider") or "aws",
-            "host_total":       service_counts["counts"].get(acc["id"], {}).get("host", 0),
+            "host_total":       sum(service_counts["counts"].get(acc["id"], {}).get(k, 0) for k in ("host", "netdevice", "netcheck")),
             "region":           region,
             "environment":      _env_label(acc.get("environment", "PROD")),
             "owner_team":       acc.get("owner_team", acc.get("team", "")),

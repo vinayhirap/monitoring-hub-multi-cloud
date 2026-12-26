@@ -155,6 +155,18 @@ DEFAULT_THRESHOLDS = {
     # than memory, so a slightly higher bar is reasonable. See
     # apply_add_cwagent_disk_threshold.py.
     'disk_used_percent': (80, 90, '>'),
+    # On-prem network devices and service checks (app/api/onprem.py).
+    'net_unreachable_pct': (50, 90, '>'),
+    'net_cpu_percent': (80, 90, '>'),
+    'net_mem_used_percent': (80, 90, '>'),
+    'net_if_down_pct': (50, 90, '>'),
+    'net_if_in_util_pct': (80, 95, '>'),
+    'net_if_out_util_pct': (80, 95, '>'),
+    'net_if_errors_per_min': (10, 100, '>'),
+    'check_failed_pct': (50, 90, '>'),
+    'check_latency_ms': (1000, 3000, '>'),
+    'check_packet_loss_pct': (20, 80, '>'),
+    'check_cert_expiring': (40, 90, '>'),
     'MetadataNoToken': (1, 5, '>'),
     'NetworkBytesIn': (1000000, 5000000, '>'),
     'NetworkBytesOut': (1000000, 5000000, '>'),
