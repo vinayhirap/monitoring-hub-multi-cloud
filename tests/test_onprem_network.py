@@ -216,3 +216,64 @@ def test_recovery_resolves_only_alerts_nobody_was_told_about(maintenance, monkey
     maintenance.sync_maintenance_silencing()
     assert any("parent_recovered" in s for s in cur.sql) is resolved
     assert any("silenced = 0, silenced_reason = NULL" in s for s in cur.sql) is not resolved
+
+
+class _Device:
+    """A fake device: {oid: value} for get, {oid: {index: value}} for walk."""
+    def __init__(self, vendor, tables=None, gets=None):
+        self.tables = tables or {}
+        self.gets = dict(gets or {}, **{collector.OID_SYS_OBJECT: f".1.3.6.1.4.1.{vendor}.1.1"})
+
+    def get(self, oid):
+        return self.gets.get(oid)
+
+    def walk(self, oid):
+        return self.tables.get(oid, {})
+
+
+def test_cisco_failed_power_supply_and_absent_fan():
+    env = collector.OID_CISCO_ENV
+    metrics, faults = collector.hardware_health(_Device(9, {
+        env + ".3.1.3": {"1": "41", "2": "55"}, env + ".4.1.3": {"1": "1", "2": "5"},
+        env + ".5.1.3": {"1": "1", "2": "3"}}))
+    assert metrics == {"net_temp_c": 55, "net_fan_fault_pct": 0, "net_psu_fault_pct": 100}
+    assert faults == ["psu 2"]
+
+
+def test_juniper_down_is_state_6_and_cpu_comes_from_the_routing_engine():
+    jnx = collector.OID_JNX
+    metrics, faults = collector.hardware_health(_Device(2636, {
+        jnx + ".5": {"1": "Routing Engine 0", "2": "Fan Tray 0", "3": "Power Supply 0"},
+        jnx + ".6": {"1": "2", "2": "6", "3": "7"}, jnx + ".7": {"1": "44", "2": "0"},
+        jnx + ".8": {"1": "12", "2": "99"}, jnx + ".11": {"1": "37"}}))
+    assert metrics["net_cpu_percent"] == 12 and metrics["net_mem_used_percent"] == 37
+    assert metrics["net_fan_fault_pct"] == 100 and metrics["net_psu_fault_pct"] == 0
+    assert faults == ["Fan Tray 0"]
+
+
+def test_fortinet_and_hpe_readings():
+    fgt, hp = collector.OID_FGT, collector.OID_HP
+    metrics, _ = collector.hardware_health(_Device(12356, {
+        fgt + ".3.2.1.2": {"1": "CPU Temp", "2": "Fan 1"}, fgt + ".3.2.1.3": {"1": "48.000", "2": "5200"},
+        fgt + ".3.2.1.4": {"1": "0", "2": "1"}}, {fgt + ".1.3.0": "7", fgt + ".1.4.0": "61"}))
+    assert metrics == {"net_temp_c": 48, "net_cpu_percent": 7, "net_mem_used_percent": 61,
+                       "net_fan_fault_pct": 100, "net_sensor_fault_pct": 0}
+    metrics, faults = collector.hardware_health(_Device(11, {
+        hp + ".1.2.6.1.7": {"1": "Power Supply 1", "2": "Fan 1"}, hp + ".1.2.6.1.4": {"1": "2", "2": "5"},
+        hp + ".5.1.1.2.2.1.1.5": {"1": "1000"}, hp + ".5.1.1.2.2.1.1.6": {"1": "250"}}))
+    assert metrics == {"net_mem_used_percent": 75.0, "net_psu_fault_pct": 100}
+
+
+def test_standard_sensor_is_scaled_and_an_unknown_device_reports_nothing():
+    ent = collector.OID_ENT_SENSOR
+    metrics, _ = collector.hardware_health(_Device(99999, {
+        ent + ".1": {"1": "8"}, ent + ".2": {"1": "8"}, ent + ".3": {"1": "0"},
+        ent + ".4": {"1": "42500"}, ent + ".5": {"1": "1"}}))
+    assert metrics == {"net_temp_c": 42.5}
+    assert collector.hardware_health(_Device(99999)) == ({}, [])
+
+
+def test_hub_accepts_and_has_thresholds_for_every_health_metric(onprem):
+    raw = {"net_temp_c": 50, "net_fan_fault_pct": 100, "net_psu_fault_pct": 0, "net_sensor_fault_pct": 0}
+    samples, _ = onprem.derive_samples("snmp", {"ok": True, "metrics": raw}, [])
+    assert raw.items() <= samples.items()

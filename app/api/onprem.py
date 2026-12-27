@@ -34,7 +34,8 @@ MAX_TARGETS_PER_PROJECT = 500
 MAX_PORTS = 128
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._:-]{0,253}[A-Za-z0-9])?$")
 RESOURCE_TYPE = {"snmp": "netdevice", "ping": "netcheck", "tcp": "netcheck", "http": "netcheck"}
-DEVICE_METRICS = ("net_cpu_percent", "net_mem_used_percent", "net_uptime_seconds")
+DEVICE_METRICS = ("net_cpu_percent", "net_mem_used_percent", "net_uptime_seconds", "net_temp_c",
+                  "net_fan_fault_pct", "net_psu_fault_pct", "net_sensor_fault_pct")
 CHECK_METRICS = ("check_latency_ms", "check_packet_loss_pct", "check_cert_days_left")
 PORT_METRICS = {"in_bps": "net_if_in_bps", "out_bps": "net_if_out_bps", "in_util_pct": "net_if_in_util_pct",
                 "out_util_pct": "net_if_out_util_pct", "errors_per_min": "net_if_errors_per_min"}

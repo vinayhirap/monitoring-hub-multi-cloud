@@ -25,7 +25,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 CONFIG_PATH = os.environ.get("CLOUDOPS_COLLECTOR_CONFIG", "/etc/cloudops-collector/config.json")
 INTERVAL = 60
 WORKERS = 20
@@ -52,6 +52,16 @@ OID_CISCO_MEM_USED = "1.3.6.1.4.1.9.9.48.1.1.1.5"
 OID_CISCO_MEM_FREE = "1.3.6.1.4.1.9.9.48.1.1.1.6"
 
 _previous = {}          # target id -> {ifIndex: (time, in, out, errors)}
+
+
+# Hardware health. OIDs and status codes are from the vendors' MIB files.
+OID_SYS_OBJECT = "1.3.6.1.2.1.1.2.0"           # tells us the vendor
+OID_ENT_SENSOR = "1.3.6.1.2.1.99.1.1.1"        # ENTITY-SENSOR-MIB
+OID_CISCO_ENV = "1.3.6.1.4.1.9.9.13.1"
+OID_JNX = "1.3.6.1.4.1.2636.3.1.13.1"
+OID_FGT = "1.3.6.1.4.1.12356.101.4"
+OID_HP = "1.3.6.1.4.1.11.2.14.11"
+OID_H3C = "1.3.6.1.4.1.25506.2.6.1.1.1.1"
 
 
 class SnmpError(Exception):
@@ -173,6 +183,109 @@ def port_rates(before, now, speed_mbps):
     return out
 
 
+def part_kind(name):
+    """Which alert a failed part belongs to, from the device's own name for it."""
+    if re.search(r"(?i)fan", name):
+        return "fan"
+    return "psu" if re.search(r"(?i)power|psu|pem\b|supply", name) else "sensor"
+
+
+def highest(values):
+    """Largest believable reading; vendors report 0 or 65535 for parts that have none."""
+    numbers = [n for n in (to_int(v) for v in values) if n is not None and 0 < n < 200]
+    return max(numbers) if numbers else None
+
+
+def cisco_health(snmp):
+    out = {"parts": [], "temp": highest(snmp.walk(OID_CISCO_ENV + ".3.1.3").values())}
+    for table, kind in ((".3.1.6", "sensor"), (".4.1.3", "fan"), (".5.1.3", "psu")):
+        for index, state in snmp.walk(OID_CISCO_ENV + table).items():
+            if to_int(state) != 5:                     # 5 = not present; 1 = normal
+                out["parts"].append((kind, f"{'temperature' if kind == 'sensor' else kind} {index}",
+                                     to_int(state) != 1))
+    return out
+
+
+def juniper_health(snmp):
+    names, state = snmp.walk(OID_JNX + ".5"), snmp.walk(OID_JNX + ".6")
+    cpu, mem = snmp.walk(OID_JNX + ".8"), snmp.walk(OID_JNX + ".11")
+    engines = [i for i, n in names.items() if "Routing Engine" in n] or list(names)
+    return {"parts": [(part_kind(n), n, to_int(state.get(i)) == 6) for i, n in names.items() if i in state],
+            "temp": highest(snmp.walk(OID_JNX + ".7").values()),
+            "cpu": highest(cpu.get(i) for i in engines), "mem": highest(mem.get(i) for i in engines)}
+
+
+def fortinet_health(snmp):
+    names = snmp.walk(OID_FGT + ".3.2.1.2")
+    values, alarms = snmp.walk(OID_FGT + ".3.2.1.3"), snmp.walk(OID_FGT + ".3.2.1.4")
+    temps = [values.get(i) for i, n in names.items() if re.search(r"(?i)temp", n)]
+    return {"parts": [(part_kind(n), n, to_int(alarms.get(i)) == 1) for i, n in names.items() if i in alarms],
+            "temp": highest(temps),
+            "cpu": to_int(snmp.get(OID_FGT + ".1.3.0")), "mem": to_int(snmp.get(OID_FGT + ".1.4.0"))}
+
+
+def hpe_health(snmp):
+    """HPE ProCurve / ArubaOS-Switch."""
+    names, state = snmp.walk(OID_HP + ".1.2.6.1.7"), snmp.walk(OID_HP + ".1.2.6.1.4")
+    total = sum(to_int(v) or 0 for v in snmp.walk(OID_HP + ".5.1.1.2.2.1.1.5").values())
+    free = sum(to_int(v) or 0 for v in snmp.walk(OID_HP + ".5.1.1.2.2.1.1.6").values())
+    return {"parts": [(part_kind(names.get(i, "")), names.get(i) or f"sensor {i}", to_int(v) in (2, 3))
+                      for i, v in state.items() if to_int(v) in (2, 3, 4)],
+            "cpu": to_int(snmp.get(OID_HP + ".5.1.9.6.1.0")),
+            "mem": round((total - free) * 100 / total, 2) if total else None}
+
+
+def comware_health(snmp):
+    """HPE Comware (H3C)."""
+    kinds = {41: "fan", 51: "psu", 61: "psu", 71: "sensor", 81: "sensor", 91: "sensor"}
+    status = {i: to_int(v) for i, v in snmp.walk(OID_H3C + ".19").items()}
+    parts = [(kinds[code], f"part {i}", True) for i, code in status.items() if code in kinds]
+    if status:                                         # the table was read, so "no fault" is a real answer
+        parts += [(kind, "", False) for kind in ("fan", "psu", "sensor")]
+    return {"parts": parts, "temp": highest(snmp.walk(OID_H3C + ".12").values()),
+            "cpu": highest(snmp.walk(OID_H3C + ".6").values()), "mem": highest(snmp.walk(OID_H3C + ".8").values())}
+
+
+def sensor_temperature(snmp):
+    """Standard ENTITY-SENSOR-MIB, for devices with no vendor table."""
+    kinds = snmp.walk(OID_ENT_SENSOR + ".1")
+    celsius = [i for i, k in kinds.items() if to_int(k) == 8]
+    if not celsius:
+        return None
+    scale, digits = snmp.walk(OID_ENT_SENSOR + ".2"), snmp.walk(OID_ENT_SENSOR + ".3")
+    value, status = snmp.walk(OID_ENT_SENSOR + ".4"), snmp.walk(OID_ENT_SENSOR + ".5")
+    temps = []
+    for i in celsius:
+        raw = to_int(value.get(i))
+        if raw is None or to_int(status.get(i)) != 1:
+            continue
+        temp = raw * 10 ** (3 * ((to_int(scale.get(i)) or 9) - 9)) / 10 ** (to_int(digits.get(i)) or 0)
+        if 0 < temp < 200:
+            temps.append(temp)
+    return round(max(temps), 1) if temps else None
+
+
+VENDORS = {9: cisco_health, 2636: juniper_health, 12356: fortinet_health, 11: hpe_health, 25506: comware_health}
+
+
+def hardware_health(snmp):
+    """-> (metrics, names of failed parts). A reading the device does not give is left out, never guessed."""
+    vendor = re.search(r"3\.6\.1\.4\.1\.(\d+)", str(snmp.get(OID_SYS_OBJECT) or ""))
+    reader = VENDORS.get(int(vendor.group(1))) if vendor else None
+    health = reader(snmp) if reader else {"parts": []}
+    metrics = {}
+    temp = health.get("temp") or sensor_temperature(snmp)
+    for key, value in (("net_temp_c", temp), ("net_cpu_percent", health.get("cpu")),
+                       ("net_mem_used_percent", health.get("mem"))):
+        if value is not None:
+            metrics[key] = value
+    for kind in ("fan", "psu", "sensor"):
+        states = [bad for k, _, bad in health["parts"] if k == kind]
+        if states:
+            metrics[f"net_{kind}_fault_pct"] = 100 if any(states) else 0
+    return metrics, [name for _, name, bad in health["parts"] if bad]
+
+
 def poll_snmp(target, profile, networks=DEFAULT_ALLOWED_NETWORKS):
     snmp = Snmp(allowed_address(target["address"], networks), target.get("port"), profile)
     try:
@@ -191,6 +304,14 @@ def poll_snmp(target, profile, networks=DEFAULT_ALLOWED_NETWORKS):
         free = sum(to_int(v) or 0 for v in snmp.walk(OID_CISCO_MEM_FREE).values())
         if used + free > 0:
             metrics["net_mem_used_percent"] = round(used * 100 / (used + free), 2)
+
+        try:
+            health, faults = hardware_health(snmp)
+        except SnmpError:
+            health, faults = {}, []                    # never lose the rest of the reading over a health table
+        metrics.update(health)
+        if faults:
+            info = f"Fault: {', '.join(faults[:5])}. {info}"[:255]
 
         names = snmp.read(OID_IF_NAME)
         if names == {}:                                # old devices have no ifName

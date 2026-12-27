@@ -368,9 +368,10 @@ def test_onprem_sections_are_tied_to_the_code():
     for needle in ("500 devices", "3 minutes"):
         assert needle in _section_text("onprem-monitoring")
     assert "128 ports" in _section_text("onprem-collector")
-    # the metric tables list exactly what migrations 143 / 144 put in the catalog, with the same on/off default
+    # the metric tables list exactly what migrations 143 / 144 / 146 put in the catalog, with the same on/off default
     from app.help_content import onprem
-    sql = _source("db/migrations/143_onprem_provider.sql") + _source("db/migrations/144_onprem_network_monitoring.sql")
+    sql = "".join(_source(f"db/migrations/{m}.sql") for m in (
+        "143_onprem_provider", "144_onprem_network_monitoring", "146_onprem_hardware_health"))
     rows = re.findall(r"\('(host|netdevice|netcheck)','HostAgent','[^']+','(\w+)',.*?,(\d),1,'onprem'\)", sql)
     for service, listed in (("host", onprem.SERVERS), ("netdevice", onprem.DEVICES), ("netcheck", onprem.CHECKS)):
         assert {(n, on) for n, _l, on in listed} == {(n, d == "1") for s, n, d in rows if s == service}, service

@@ -24,10 +24,12 @@ SERVERS = [
 ]
 DEVICES = [
     ("net_unreachable_pct", "Device down (0 = up, 100 = down)", True), ("net_cpu_percent", "CPU used", True),
-    ("net_mem_used_percent", "Memory used (Cisco only)", True), ("net_if_down_pct", "Port down", True),
+    ("net_mem_used_percent", "Memory used", True), ("net_if_down_pct", "Port down", True),
     ("net_if_in_util_pct", "Inbound use of port speed", True), ("net_if_out_util_pct", "Outbound use of port speed", True),
     ("net_if_errors_per_min", "Errors per minute on a port", True), ("net_if_in_bps", "Traffic in", False),
     ("net_if_out_bps", "Traffic out", False), ("net_uptime_seconds", "Uptime", False),
+    ("net_temp_c", "Hottest temperature sensor (°C)", True), ("net_fan_fault_pct", "Fan fault", True),
+    ("net_psu_fault_pct", "Power supply fault", True), ("net_sensor_fault_pct", "Other hardware alarm", True),
 ]
 CHECKS = [
     ("check_failed_pct", "Check failed (0 = ok, 100 = failed)", True), ("check_latency_ms", "Response time (ms)", True),
