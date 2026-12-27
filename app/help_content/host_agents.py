@@ -27,7 +27,7 @@ def host_agents():
         p("A host agent is a tiny program you install on a server. Every minute it looks at the server from the inside "
           "(how busy the processor is, how full the memory and disks are, how much network traffic there is) and sends "
           "those numbers to this hub. The hub shows the server on the Host Agents page and raises an alert if the server "
-          "goes quiet."),
+          "goes quiet. On-Prem servers use the same agent."),
         note("Normal cloud monitoring asks AWS about your server from the outside. A host agent reports from inside the "
              "server, so it sees things the cloud cannot, such as real memory and disk use. It also works if the cloud "
              "API is slow, and it makes no cloud API calls, so it adds no cloud monitoring charges."),
@@ -174,8 +174,9 @@ def host_agents():
           "threshold for each. They then appear under the service Host Agent in Settings, Metrics to Monitor and Metric Thresholds, "
           "like any EC2 or CloudWatch agent metric, and each disk or network interface gets its own entry the first time it reports."),
         ul([
-            "Every new threshold starts switched off: installing an agent never starts alerting by itself. Turn a threshold on in "
+            "On cloud accounts every new threshold starts switched off: installing an agent never starts alerting by itself. Turn a threshold on in "
             "Settings, Metric Thresholds, and edit the lines to suit the server.",
+            "On-Prem projects are different: CPU, memory, disk, swap and inode thresholds are on from the moment the project is onboarded.",
             "Readings are filed under the resource type they were stored under: a server matched to a cloud instance uses that "
             "instance's type, so its thresholds sit next to the instance's own; a server the hub could not match uses the type host.",
             "A threshold you have already edited is never overwritten.",

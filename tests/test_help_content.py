@@ -358,3 +358,19 @@ def test_alert_tabs_documented_match_the_api():
     text = _section_text("alerts")
     for label in ("Active", "Critical", "Needs Attention", "Auto-tuning", "Stale", "Acknowledged", "Muted / Maint.", "Resolved", "All"):
         assert label in text, label
+
+
+def test_onprem_sections_are_tied_to_the_code():
+    api = _source("app/api/onprem.py")
+    assert "MAX_TARGETS_PER_PROJECT = 500" in api and "MAX_PORTS = 128" in api
+    assert "INTERVAL = 60" in _source("collector/cloudops_collector.py")
+    assert "STALE_SECONDS = 180" in _source("frontend/src/utils/onpremView.js")
+    for needle in ("500 devices", "3 minutes"):
+        assert needle in _section_text("onprem-monitoring")
+    assert "128 ports" in _section_text("onprem-collector")
+    # the metric tables list exactly what migrations 143 / 144 put in the catalog, with the same on/off default
+    from app.help_content import onprem
+    sql = _source("db/migrations/143_onprem_provider.sql") + _source("db/migrations/144_onprem_network_monitoring.sql")
+    rows = re.findall(r"\('(host|netdevice|netcheck)','HostAgent','[^']+','(\w+)',.*?,(\d),1,'onprem'\)", sql)
+    for service, listed in (("host", onprem.SERVERS), ("netdevice", onprem.DEVICES), ("netcheck", onprem.CHECKS)):
+        assert {(n, on) for n, _l, on in listed} == {(n, d == "1") for s, n, d in rows if s == service}, service

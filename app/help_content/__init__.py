@@ -16,7 +16,7 @@ Anything not confirmed in code is a block with "unverified": true (see unverifie
 """
 from functools import lru_cache
 
-from . import concepts, extras, features, host_agents
+from . import concepts, extras, features, host_agents, onprem
 from .services import service_sections, directory_section
 
 AUDIENCE_RANK = {"viewer": 1, "editor": 2, "admin": 3}
@@ -24,7 +24,7 @@ AUDIENCE_RANK = {"viewer": 1, "editor": 2, "admin": 3}
 # feature -> section id (used by tests and by the coverage table in the delivery notes)
 COVERAGE = {
     "Overview, navigation": "overview",
-    "Account onboarding (AWS, Azure, GCP)": "accounts-onboarding",
+    "Account onboarding (AWS, Azure, GCP, On-Prem)": "accounts-onboarding",
     "Credentials, rotation, offboarding": "accounts-credentials",
     "Environments, tagging, tag sync, Needs classification": "environments-tagging",
     "Priority P1-P4": "priority-routing",
@@ -41,6 +41,8 @@ COVERAGE = {
     "Security findings": "security-findings",
     "Host agents (install, add services, readings in Settings)": "host-agents",
     "Topology": "topology",
+    "On-Prem monitoring and site collector": "onprem-monitoring",
+    "Reading metric charts": "metric-charts",
     "Reports": "reports",
     "Email & Reports (SMTP status, recipients, schedules, delivery log)": "email-center",
     "Compliance (audit trail)": "compliance-audit",
@@ -70,11 +72,11 @@ def all_sections():
         concepts.priority(), concepts.metrics_polling(), concepts.thresholds(), concepts.alerts(),
         features.incidents(), features.escalation(), features.notifications(), extras.cost_jump_alert(), features.status_page(),
         features.slos(), features.synthetic(), features.maintenance(), features.waf(), features.security(),
-        features.topology(), host_agents.host_agents(), features.search(), extras.explain_ai(), features.reports(), features.email_center(), features.audit(), features.settings(),
+        features.topology(), host_agents.host_agents(), onprem.monitoring(), onprem.collector(), concepts.metric_charts(), features.search(), extras.explain_ai(), features.reports(), features.email_center(), features.audit(), features.settings(),
         features.access(), features.rbac_admin(), concepts.polling_admin(), extras.server_settings(), extras.deploy_events(), concepts.api_cost(), concepts.api_actual_cost(),
     ]
     tail = [features.glossary(), features.faq()]
-    return static + [directory_section()] + list(service_sections()) + tail
+    return static + [directory_section()] + list(service_sections()) + onprem.service_sections() + tail
 
 
 def _rank(role):

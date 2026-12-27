@@ -6,24 +6,26 @@ from .blocks import h, p, ul, table, note, code, link, section, fmt_interval
 
 def overview():
     return section("overview", "Overview", "Getting started", "viewer", None, [
-        p("CloudOps (Monitoring Hub) watches AWS, Azure and GCP accounts: it discovers resources, collects metrics on a "
+        p("CloudOps (Monitoring Hub) watches AWS, Azure and GCP accounts and On-Prem sites: it discovers resources, collects metrics on a "
           "schedule, raises alerts when a metric crosses a threshold, and groups, routes and reports on them. Servers can "
           "also report about themselves through a host agent."),
         h("What is in the sidebar"),
         table(["Group", "Pages", "Who sees it"], [
             ["Overview", "Overview", "every signed-in user"],
-            ["Infrastructure", "Account Onboarding (admin, editor), Environments (environments.view), Host Agents (hostagents.view), and a live account / region tree", "per permission"],
+            ["Infrastructure", "Account Onboarding (admin, editor), Environments (environments.view), Host Agents and On-Prem Monitoring (hostagents.view), and a live account / region tree", "per permission"],
             ["Monitoring", "SLOs (slo.view), Synthetic Checks (synthetic.view), Security Findings (security.view), Maintenance Windows (maintenance.view)", "per permission"],
             ["Alerts & Incidents", "Alerts, Escalation Policies (escalation.view), Status Page (admin, editor with status_page.manage)", "per permission"],
             ["Intelligence", "Smart Search (search.query)", "per permission"],
-            ["Reports", "Reports (reports.view, when the reports feature is on), Compliance (the audit trail)", "per permission"],
+            ["Reports", "Reports (reports.view, when the reports feature is on), Email & Reports (admin, editor with emailcenter.view, when the feature is on), Compliance (the audit trail)", "per permission"],
             ["Administration", "Access Control (users.view), Settings (admin, editor), Cloud Cost (usage.view; admin, editor)", "per permission"],
             ["Help", "This Help Center (help.view)", "every signed-in user"],
         ]),
         note("A page you cannot open is hidden from the sidebar and redirects to Overview. The server enforces the same "
              "permission on every API call, so hiding is a convenience, never the protection."),
         h("What the Overview page shows"),
-        ul(["Alert activity for the last 24 hours: alerts triggered per hour above the axis and resolved per hour below it, split by severity.",
+        ul(["At the top: an overall verdict and the key figures, with Synced time and a Refresh button.",
+            "Account cards: name, cloud, a health ring of its services and a region (On-Prem: site) picker that opens that region's Services page. Filter by All, Healthy, Warning or Critical.",
+            "Alert activity for the last 24 hours: alerts triggered per hour above the axis and resolved per hour below it, split by severity.",
             "Recent changes: triggered and resolved alerts, incidents and system events from the last 24 hours.",
             "Where it is happening: firing alerts by region and service. Click a cell to open that service.",
             "Top problematic resources: ranked by critical alerts, then warnings, then how long they have been firing.",
@@ -31,11 +33,12 @@ def overview():
             "Anomalies and forecasts: model-derived signals (multivariate anomalies and linear-trend capacity forecasts), "
             "labelled so they are never mistaken for measurements.",
             "Coverage and data freshness: when each account and region last reported, and what is monitored.",
-            "A health ring: services counted as healthy, warning or critical."]),
+            "The bar above the page can limit Overview to one cloud or one account."]),
         h("Tools in the top bar"),
         ul(["Search and jump (Ctrl K): open the command palette to jump to a page or an account.",
             "Notification bell: the number of open alerts; new alerts also pop up while you are signed in.",
-            "Time zone selector: show times in IST or UTC across the app.",
+            "Scope switcher: limit the view to one cloud or account.",
+            "User menu: time zone (IST or UTC), light or dark theme, compact layout and sign out.",
             "Live indicator: updates arrive by push, so lists refresh without reloading."]),
         h("Pages reached from an account"),
         ul(["Account page: the account's resources and health.",
@@ -48,13 +51,14 @@ def overview():
             "Daily use: Alerts, then Thresholds and Metrics and polling.",
             "Why did I get paged: Priority and routing, Alerts, Notifications.",
             "Monitoring a server from the inside: Host agents.",
+            "Your own data centre or office network: On-Prem monitoring.",
             "What does monitoring cost: Cloud Cost page."]),
     ], "What CloudOps is and how the pages fit together")
 
 
 def accounts():
     return section("accounts-onboarding", "Accounts and onboarding", "Getting started", "editor", "accounts.onboard", [
-        p("Account Onboarding connects a cloud account. The page is open to admin and editor roles; the API call "
+        p("Account Onboarding connects a cloud account or an On-Prem project. The page is open to admin and editor roles; the API call "
           "(POST /api/admin/accounts) requires accounts.onboard. Viewing accounts needs accounts.view."),
         h("Fields common to every cloud"),
         table(["Field", "Meaning"], [
@@ -80,12 +84,37 @@ def accounts():
         h("GCP"),
         table(["Field", "Meaning"], [["GCP Project ID", "Project to monitor."],
                                      ["Service Account Key (JSON)", "Pasted key of a service account with monitoring read access."]]),
+        h("On-Prem"),
+        p("The On-Prem tab needs only a project name, site, environment and owner team. No credentials are stored: "
+          "servers register through the host agent and network devices are polled by a site collector."),
+        link("On-Prem monitoring", "#onprem-monitoring"),
+        h("Azure and GCP access to grant"),
+        table(["Cloud", "Grant", "Also needed"], [
+            ["Azure", "Reader and Monitoring Reader on the subscription (Cost Management Reader only for billed cost)",
+             "The Microsoft.Insights resource provider registered"],
+            ["GCP", "roles/viewer, roles/monitoring.viewer and roles/cloudasset.viewer on the project",
+             "The APIs of the services you use enabled, plus Cloud Asset API"],
+        ]),
         h("Testing before saving"),
         p("The page can test credentials first (POST /api/admin/accounts/test-role, test-azure-credentials, "
           "test-gcp-credentials). Saving after a changed credential asks for a fresh test."),
+        p("For Azure and GCP a successful test can still show warnings, such as an unseeded metric catalog, a disabled API "
+          "or a missing monitoring role. Fix them first, otherwise the account can connect and collect nothing. The result "
+          "of Onboard Account appears under the button."),
         h("Discovery"),
         p("After onboarding, resources are discovered (POST /api/admin/accounts/{id}/discover re-runs it). Stopped and "
           "terminated EC2 instances are skipped by the metrics collector."),
+        ul(["Azure and GCP discovery repeats every 15 minutes, so new resources appear without any action.",
+            "Azure resources deleted in the portal are removed, along with their history. Only types that were listed "
+            "successfully are touched, and a run that would remove every resource is skipped as a safety stop.",
+            "GCP resources not seen for 48 hours are no longer collected."]),
+        h("Azure alert rules are copied once"),
+        ul(["The first discovery of an Azure account copies its enabled Azure Monitor metric alert rules into CloudOps thresholds.",
+            "Severity 0 and 1 become critical; lower severities become warning only and never page as critical.",
+            "Thresholds are per account and metric, so several rules on one metric become the strictest one.",
+            "Total rules are converted to a per-minute value. Dynamic-threshold rules, Count rules and metrics not in the "
+            "catalog are skipped.",
+            "It happens once per account: later edits in CloudOps are never overwritten, and later changes in Azure are not copied."]),
         h("What each cloud scans"),
         table(["Cloud", "Scope of discovery", "What the region field does"], [
             ["AWS", "One region per account: the Default region chosen at onboarding. Resources in other regions are not "
@@ -122,6 +151,13 @@ def accounts_admin():
             "The key comes from the CREDENTIAL_ENCRYPTION_KEY setting in the server .env. If it is unset, a key file is "
             "auto-created under config/ (intended for local development only).",
             "IAM role ARNs and External IDs are identifiers, not long-lived secrets, so they are not stored this way."]),
+        h("Azure and GCP readiness checks"),
+        p("Run on the server, inside the app folder, with the venv Python. They change nothing. Exit code 1 means not ready."),
+        code("python3 scripts/cloud_stack_check.py          # before onboarding: SDKs, key, database, catalog, frontend\n"
+             "python3 scripts/azure_readiness_check.py      # after onboarding Azure\n"
+             "python3 scripts/gcp_readiness_check.py        # after onboarding GCP"),
+        p("After a fresh install, or a pull that changes a metric list, run scripts/seed_multicloud_metric_catalog.py and "
+          "restart the service."),
         note("Keep CREDENTIAL_ENCRYPTION_KEY safe and unchanged. If it is lost or replaced, every stored secret becomes "
              "unreadable and each account's credentials must be entered again. The deploy script reuses the existing key "
              "on redeploy for this reason.", "warn"),
@@ -219,6 +255,7 @@ def metrics_polling():
           "the cloud publishes every 5 minutes or slower is placed in the 2-minute tier."),
         table(["Tier", "Polled every", "What is in it", "AWS core metrics in tier"], rows),
         p("Each metric chart shows its exact polling interval; the per-service pages in this guide list it for every metric."),
+        p("On-Prem readings have no tier: host agents and the site collector report about every 60 seconds, with no cloud call."),
         h("Free and paid"),
         ul(["Free: Describe*/List* resource calls, Resource Groups Tagging, STS, CloudTrail LookupEvents. EC2 status checks and "
             "ALB healthy/unhealthy host counts come from Describe calls polled every "
@@ -333,6 +370,31 @@ def alerts():
     ], "Severity, lifecycle, acknowledge, mute, noise control")
 
 
+def metric_charts():
+    return section("metric-charts", "Reading a metric chart", "Monitoring", "viewer", "metrics.view", [
+        p("Every service page uses the same chart card. The line is stored readings only; a gap means nothing was collected."),
+        h("Badges"),
+        table(["Badge", "Meaning"], [
+            ["CRITICAL / WARNING ALERT", "An alert is firing on this metric; the card is outlined."],
+            ["Above warning / Above critical", "The latest value is past the line. With 'confirming' it must stay there for more checks before an alert is raised."],
+            ["polled every ...", "How often CloudOps collects it. Hover for the reason if NON-PROD is slower."],
+            ["dynamic / anomaly threshold", "The line follows this resource's own history. Anomaly lines never go above warning."],
+        ]),
+        h("Data freshness"),
+        table(["Shown", "Meaning"], [
+            ["fresh", "The newest point is as recent as expected."],
+            ["up to date", "Polling is on time and the cloud simply has no newer point."],
+            ["late / stale", "Data is older than it should be."],
+            ["no data", "Nothing in the chosen window. Some metrics, such as Azure storage availability, exist only when there is traffic."],
+        ]),
+        h("Controls"),
+        ul(["Statistic chooses Average, Minimum, Maximum, Sum or Samples where valid.",
+            "The arrow shows the trend from the start to the end of the window; min, avg and max are for the points shown.",
+            "The expand button zooms the chart. Metrics in alert at the top of a page jumps to the firing chart."]),
+        link("Thresholds", "#thresholds"),
+    ], "Badges, freshness words, threshold lines and controls")
+
+
 def api_cost():
     return section("cloud-api-cost", "Cloud Cost page", "Administration", "editor", "usage.view", [
         p("Cloud Cost (sidebar, Administration) shows what CloudOps itself spends on the clouds it monitors. Only metric "
@@ -354,7 +416,7 @@ def api_cost():
         ul(["Three figures at the top: CloudOps reads at list-price estimate, metric read calls (all clouds, including free tag sync) and the last usage flush, "
             "with how many hours of the range had one. A warning shows when no flush has arrived for a while, because then the newest numbers are too low.",
             "One panel per cloud with its units, calls and list-price estimate, a bar per polling tier, and how much of one free allowance has been used "
-            "(Azure and GCP). Free allowances are ignored in the price, so for those clouds it is a ceiling, not the invoice.",
+            "(Azure and GCP). The list-price figures here ignore free allowances, so for those clouds they are a ceiling, not the invoice.",
             "Not metered yet: paid reads that no counter covers, so the totals exclude them.",
             "Free and paid: which calls cost nothing and which are paid.",
             "Environment polling is ON / OFF: whether NON-PROD resources are polled less often (see Metrics and polling).",
@@ -369,6 +431,7 @@ def api_cost():
             "Where to cut: plain suggestions built from the numbers. The largest polling tier, with the arithmetic saving of polling it "
             "half as often (calls scale with 1 / interval, so this is not a forecast of the bill); the share caused by people; and a "
             "reminder when environment polling is off.",
+            "A cloud still inside its monthly free allowance is shown as free, with the usage against the allowance.",
             "It is a list-price estimate of CloudOps's own metered reads, not the invoice. Rows with no stored rate are counted as unpriced, not as zero."]),
         note("This guide states no prices: confirm them on the cloud bill."),
     ], "Metering, free vs paid calls, cost by polling tier")
@@ -415,6 +478,8 @@ def api_actual_cost():
             ["Download CSV", "The table as shown, with provisional days marked"],
             ["Refresh now", "Reads the latest figures from the cloud now (once an hour per account)"],
         ]),
+        p("If Azure or GCP billed nothing for CloudOps polling in the range, the panel says so and still draws the charts with "
+          "zero bars: the calls fell inside the free monthly allowance."),
         p("The table lists each group with its total, share, and (AWS) the number of metrics CloudOps requested, then one column per day or month."),
         h("Reading it"),
         table(["Status", "Meaning"], [

@@ -149,12 +149,23 @@ def security():
 
 def topology():
     return section("topology", "Topology", MON, "viewer", "resources.view", [
-        p("The dependency graph of one account's resources, grouped by category."),
-        ul(["Automatic edges come from ALB target health that CloudOps already reads each cycle.",
-            "Manual edges are added or removed by users with topology.manage, for dependencies no cloud API reveals.",
-            "An edge whose endpoint is not a known resource is drawn as a missing resource: discovery never reported it."]),
-        p("Viewing the graph needs resources.view; the Topology page route has no separate permission check."),
-    ], "Resource dependency graph")
+        p("The dependency picture of one account's resources, for every cloud and On-Prem. Open it from the account's Services page."),
+        h("How the page is laid out"),
+        ul(["Linked resources: connected resources stacked together, left to right along the request path: WAF and firewall, "
+            "DNS and CDN, load balancers and APIs, network connectivity, compute and servers, data and storage, messaging.",
+            "No links found yet: resources with no known connection, in the same order.",
+            "Shared services: keys, certificates, identity, backup, logs, network connectivity and similar, which are not a step in the request path.",
+            "Network interfaces are hidden. Long groups can be expanded."]),
+        h("Where links come from"),
+        ul(["Automatic: ALB target health, and which AWS web ACL (WAF) protects which load balancer, plus relationships found by discovery.",
+            "Manual: Add dependency, for links no cloud API reveals. Adding and deleting need topology.manage.",
+            "A dashed card is a resource that is linked but was never discovered. Run discovery again or check the discovery logs."]),
+        h("Using it"),
+        ul(["Click a resource to trace its connections; click again to clear.",
+            "View metrics on a card opens that resource's page.",
+            "Auto-refresh reloads every 30 seconds."]),
+        p("Viewing needs resources.view."),
+    ], "Resource dependency map")
 
 
 def reports():
@@ -256,7 +267,9 @@ def email_center():
 def audit():
     return section("compliance-audit", "Compliance (audit trail)", "Reports", "viewer", "audit.view", [
         p("The Compliance page is the full activity history of admin and viewer actions. Reading it needs audit.view; "
-          "downloading the trail needs audit.export."),
+          "downloading the trail needs audit.export. The sidebar link itself appears with environments.view."),
+        ul(["The list refreshes in the background every 30 seconds without losing your place; Refresh does it now.",
+            "If a refresh fails the last list stays, and the synced time shows its age."]),
         note("Do not confuse it with tag compliance, which is a tab on the Environments page."),
     ], "Audit trail of user actions")
 
@@ -329,6 +342,7 @@ def access():
         ]),
         ul(["Groups: a user inherits the policies of the groups they belong to; group structure is admin-managed.",
             "Deny overrides (rbac.override.manage) are explicit denies of a permission.",
+            "Scopes can name AWS, Azure, GCP or On-Prem.",
             "Hiding a page is not authorization: every API call checks the permission and the account scope."]),
         link("Route-by-route permission list: docs/RBAC_MATRIX.md in the repository", "https://github.com/vinayhirap/monitoring-hub-multi-cloud/blob/main/docs/RBAC_MATRIX.md"),
         h("Deny always wins"),
@@ -363,6 +377,9 @@ def glossary():
             ["Stale", "No new point within the metric's allowed age (see Metrics and polling)."],
             ["No data", "The cloud returned no point in the window."],
             ["Static / dynamic threshold", "Typed lines versus a learned band around the metric's own baseline."],
+            ["On-Prem project", "A site of your own, onboarded without cloud credentials."],
+            ["Site collector", "The program inside a site that polls network devices and checks."],
+            ["SNMP", "The protocol used to read routers, switches and firewalls."],
             ["Placeholder threshold", "1,000,000 / 5,000,000 '>': alert only on a sustained anomaly."],
             ["Environment", "PROD or NON-PROD, decided as described under Environments and tagging."],
             ["Priority", "P1 to P4, from environment and severity."],
@@ -395,6 +412,12 @@ def faq():
         p("The cloud lags by up to about 48 hours, so today and yesterday are provisional. Compare complete days only."),
         h("Why did I get a cost-jump alert days after the spend?"),
         p("It judges the latest settled day, which is 2 to 3 days old, against the average of the 7 days before it."),
+        h("How do I monitor a server or switch that is not in a cloud?"),
+        p("Create an On-Prem project, then use a host agent for servers and the site collector for network devices."),
+        h("An On-Prem target says No recent data."),
+        p("Nothing arrived for over 3 minutes. Check the collector service and its network path to the hub."),
+        h("I added an Azure account and see thresholds I did not set."),
+        p("They were copied once from your Azure Monitor alert rules. Edit them in Settings."),
         h("I cannot see a page that a colleague can."),
         p("Your role or permissions differ. Ask an administrator."),
         h("An alert did not fire on a bad-looking metric."),

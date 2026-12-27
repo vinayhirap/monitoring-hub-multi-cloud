@@ -151,13 +151,18 @@ def server_settings():
         link("Polling settings", "#polling-config"),
         h("Host agents"),
         table(["Setting", "Default", "Effect"], [
-            ["HOST_AGENT_ENABLED", "off", "Turns the host agent feature on; every host agent route answers 404 while it is off"],
+            ["HOST_AGENT_ENABLED", "off", "Turns the host agent feature on; every host agent and On-Prem collector route answers 404 while it is off"],
             ["HOST_AGENT_STALE_SECONDS", str(ha.stale_seconds()), "Silence before a server is Stale; Offline is 5 times this"],
             ["HOST_AGENT_PREFER_OVER_CWAGENT", "off", "Skip the paid CloudWatch agent query for memory and disk a live agent supplies"],
             ["HOST_AGENT_CREDENTIAL_RETENTION_DAYS", "90 (minimum 30; 0 off)", "Delete old revoked tokens and spent keys"],
             ["HOST_AGENT_INGEST_RATE_PER_MIN", str(ha.ingest_rate_per_min()), "Report requests accepted per minute"],
             ["HOST_AGENT_ENROLL_RATE_PER_HOUR", str(ha.enroll_rate_per_hour()), "Enrollment requests accepted per hour"],
             ["HOST_AGENT_MAX_BODY_BYTES", str(ha.max_body_bytes()), "Largest report accepted"],
+        ]),
+        h("Azure and GCP discovery"),
+        table(["Setting", "Default", "Effect"], [
+            ["AZURE_DISCOVERY_INTERVAL_SECONDS", "900 (minimum 300)", "How often Azure resources are listed again"],
+            ["GCP_DISCOVERY_INTERVAL_SECONDS", "900 (minimum 300)", "How often GCP resources are listed again"],
         ]),
         h("Cost"),
         table(["Setting", "Default", "Effect"], [
