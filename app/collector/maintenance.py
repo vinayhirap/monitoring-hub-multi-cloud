@@ -25,6 +25,38 @@ logger = logging.getLogger(__name__)
 # against ever hanging on a WITH RECURSIVE that never terminates).
 MAX_CASCADE_DEPTH = 10
 
+# On-prem parent devices. Two prefixes, because the two cases end differently when the parent recovers:
+#   PARENT_DOWN  born silenced, nobody was told -> resolved, so a fault that is still there opens a normal alert
+#   PARENT_OPEN  was already open and notified  -> only un-silenced
+PARENT_DOWN = "Parent device down: "
+PARENT_OPEN = "Already open when parent went down: "
+
+
+def parent_silenced(targets) -> dict:
+    """{(account_id, resource_id): reason} for every target with a parent, grandparent, ... that is down."""
+    by_id = {t["id"]: t for t in targets}
+    out = {}
+    for t in targets:
+        seen, node = {t["id"]}, by_id.get(t["parent_id"])
+        while node and node["id"] not in seen:
+            if node["enabled"] and node["last_ok"] == 0:
+                rtype = "netdevice" if t["kind"] == "snmp" else "netcheck"
+                out[(t["aws_account_id"], f"{rtype}:{t['id']}")] = f"{PARENT_DOWN}{node['name']}"[:450]
+                break
+            seen.add(node["id"])
+            node = by_id.get(node["parent_id"])
+    return out
+
+
+def _onprem_targets(cursor) -> list:
+    try:
+        cursor.execute("SELECT id, aws_account_id, parent_id, kind, name, enabled, last_ok FROM onprem_targets")
+    except Exception as e:
+        if getattr(e, "errno", None) in (1054, 1146):      # migration not applied yet
+            return []
+        raise
+    return cursor.fetchall()
+
 
 def _affected_resource_ids(cursor, root_resource_id: str, silence_downstream: bool,
                            aws_account_id: int = None) -> set:
@@ -101,7 +133,21 @@ def active_silenced_map(cursor) -> dict:
         for rid in affected:
             out.setdefault((window["aws_account_id"], rid),
                            f"Maintenance window: {window['reason']}"[:500])
+    for key, reason in parent_silenced(_onprem_targets(cursor)).items():
+        out.setdefault(key, reason)
     return out
+
+
+def _announce_resolved(alerts):
+    """After commit: refresh open screens. Never fails the sync."""
+    if not alerts:
+        return
+    try:
+        from app.ws.publisher import publish_alert_resolved
+        for alert_id, account_id in alerts:
+            publish_alert_resolved(alert_id=alert_id, account_id=account_id)
+    except Exception as e:
+        logger.warning("[maintenance] resolved-alert refresh failed: %s", e)
 
 
 def sync_maintenance_silencing() -> dict:
@@ -125,6 +171,8 @@ def sync_maintenance_silencing() -> dict:
         for (acct, rid), reason in covered.items():
             by_reason.setdefault((acct, reason), []).append(rid)
         for (acct, reason), rids in by_reason.items():
+            if reason.startswith(PARENT_DOWN):
+                reason = PARENT_OPEN + reason[len(PARENT_DOWN):]
             placeholders = ", ".join(["%s"] * len(rids))
             cursor.execute(f"""
                 UPDATE alerts
@@ -136,11 +184,20 @@ def sync_maintenance_silencing() -> dict:
 
         # 2. un-silence anything no longer covered by an active window
         cursor.execute("""
-            SELECT id, aws_account_id, resource_id FROM alerts
+            SELECT id, aws_account_id, resource_id, silenced_reason FROM alerts
             WHERE silenced = 1 AND status IN ('active', 'acknowledged')
         """)
-        stale_ids = [row["id"] for row in cursor.fetchall()
-                     if (row["aws_account_id"], row["resource_id"]) not in covered]
+        stale = [row for row in cursor.fetchall()
+                 if (row["aws_account_id"], row["resource_id"]) not in covered]
+        stale_ids, recovered = [], []
+        for row in stale:
+            if (row.get("silenced_reason") or "").startswith(PARENT_DOWN):
+                cursor.execute("UPDATE alerts SET status = 'resolved', resolved_at = UTC_TIMESTAMP(), "
+                               "resolution_reason = 'parent_recovered', resolved_by = 'system' WHERE id = %s",
+                               (row["id"],))
+                recovered.append((row["id"], row["aws_account_id"]))
+            else:
+                stale_ids.append(row["id"])
         for i in range(0, len(stale_ids), 500):
             chunk = stale_ids[i:i + 500]
             placeholders = ", ".join(["%s"] * len(chunk))
@@ -151,6 +208,7 @@ def sync_maintenance_silencing() -> dict:
             unsilenced_count += cursor.rowcount
 
         conn.commit()
+        _announce_resolved(recovered)
         if silenced_count or unsilenced_count:
             logger.info(f"[maintenance] silenced {silenced_count}, un-silenced {unsilenced_count} alert(s) "
                         f"across {len(set(k[0] for k in covered))} account(s)")

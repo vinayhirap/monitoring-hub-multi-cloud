@@ -7,7 +7,7 @@ import { KINDS, targetState, formatBps } from "../utils/onpremView";
 import OnPremSetupGuide from "./OnPremSetupGuide";
 import "./OnPremMonitoring.css";
 
-const EMPTY = { id: null, aws_account_id: "", kind: "snmp", name: "", address: "", port: "", credential_profile: "default", enabled: true };
+const EMPTY = { id: null, aws_account_id: "", kind: "snmp", name: "", address: "", port: "", credential_profile: "default", enabled: true, parent_id: "" };
 const STATE_LABEL = { up: "Up", down: "Down", stale: "No recent data", waiting: "Waiting for collector", off: "Paused" };
 
 export default function OnPremMonitoring() {
@@ -48,6 +48,7 @@ export default function OnPremMonitoring() {
       aws_account_id: Number(form.aws_account_id), kind: form.kind, name: form.name, address: form.address,
       port: form.port === "" ? null : Number(form.port), enabled: form.enabled,
       credential_profile: form.kind === "snmp" ? form.credential_profile : null,
+      parent_id: form.parent_id ? Number(form.parent_id) : null,
     };
     try {
       if (form.id) await updateTarget(form.id, body); else await createTarget(body);
@@ -119,6 +120,13 @@ export default function OnPremMonitoring() {
                 <label>SNMP login profile<input className="ui-input" pattern="[A-Za-z0-9_\-]*" maxLength={50} value={form.credential_profile} onChange={set("credential_profile")} />
                   <small>A name in the collector&apos;s config. Passwords are never entered here.</small></label>
               )}
+              <label>Connected through (optional)
+                <select className="ui-input" value={form.parent_id ?? ""} onChange={set("parent_id")}>
+                  <option value="">Nothing</option>
+                  {targets.filter(t => String(t.aws_account_id) === String(form.aws_account_id) && t.id !== form.id)
+                    .map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+                <small>While that device is down, alerts from this one stay silent.</small></label>
               <label className="op-check"><input type="checkbox" checked={form.enabled} onChange={set("enabled")} /> Monitor this</label>
               <div className="op-actions">
                 <button type="button" className="ui-btn" onClick={() => setForm(null)}>Cancel</button>
@@ -137,7 +145,7 @@ export default function OnPremMonitoring() {
                     return [
                       <tr key={t.id}>
                         <td><span className={`op-state op-${state}`}>{STATE_LABEL[state]}</span>{state === "down" && t.last_error && <small>{t.last_error}</small>}</td>
-                        <td>{t.name}{t.info && <small title={t.info}>{t.info.slice(0, 60)}</small>}</td>
+                        <td>{t.name}{t.parent_id && <small>Through {targets.find(p => p.id === t.parent_id)?.name}</small>}{t.info && <small title={t.info}>{t.info.slice(0, 60)}</small>}</td>
                         <td>{KINDS[t.kind].label}</td>
                         <td>{t.address}{t.port ? `:${t.port}` : ""}</td>
                         <td>{t.account_name}<small>{t.site}</small></td>
@@ -145,7 +153,7 @@ export default function OnPremMonitoring() {
                         <td className="op-row-actions">
                           {t.ports.length > 0 && <button type="button" className="ui-btn" aria-expanded={openPorts === t.id} onClick={() => setOpenPorts(openPorts === t.id ? null : t.id)}>Ports ({t.ports.length})</button>}
                           {t.last_checked_at && <Link className="ui-btn" to={`/accounts/${t.aws_account_id}/${t.resource_type}`}>Charts</Link>}
-                          {canManage && <button type="button" className="ui-btn" onClick={() => setForm({ ...EMPTY, ...t, aws_account_id: String(t.aws_account_id), port: t.port ?? "", credential_profile: t.credential_profile || "default", enabled: !!t.enabled })}>Edit</button>}
+                          {canManage && <button type="button" className="ui-btn" onClick={() => setForm({ ...EMPTY, ...t, aws_account_id: String(t.aws_account_id), port: t.port ?? "", parent_id: t.parent_id ?? "", credential_profile: t.credential_profile || "default", enabled: !!t.enabled })}>Edit</button>}
                           {canManage && <button type="button" className="ui-btn" onClick={() => remove(t)}>Delete</button>}
                         </td>
                       </tr>,

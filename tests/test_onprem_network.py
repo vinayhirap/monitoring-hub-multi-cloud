@@ -160,3 +160,59 @@ def test_snmp_login_stays_inside_allowed_networks():
             collector.allowed_address(address, nets)
     result = collector.run_target({"id": 1, "kind": "snmp", "address": "203.0.113.9"}, {"profiles": {"default": {"username": "u"}}})
     assert result["ok"] is False and "allowed_networks" in result["error"]
+
+
+def _target(i, parent=None, ok=1, enabled=1):
+    return {"id": i, "aws_account_id": 1, "parent_id": parent, "kind": "snmp" if i == 1 else "ping",
+            "name": f"d{i}", "enabled": enabled, "last_ok": ok}
+
+
+@pytest.fixture
+def maintenance():
+    install_stub("app.db", get_connection=lambda: None)
+    return load_module("app/collector/maintenance.py")
+
+
+def test_everything_behind_a_down_parent_is_silenced(maintenance):
+    out = maintenance.parent_silenced([_target(1, ok=0), _target(2, 1), _target(3, 2), _target(4)])
+    assert set(out) == {(1, "netcheck:2"), (1, "netcheck:3")}
+    assert out[(1, "netcheck:3")] == "Parent device down: d1"
+
+
+def test_a_paused_or_healthy_parent_and_a_loop_silence_nothing(maintenance):
+    assert maintenance.parent_silenced([_target(1, ok=0, enabled=0), _target(2, 1)]) == {}
+    assert maintenance.parent_silenced([_target(1), _target(2, 1)]) == {}
+    assert maintenance.parent_silenced([_target(1, 2), _target(2, 1)]) == {}
+
+
+def test_parent_loops_and_strangers_are_refused(onprem):
+    class Cur(_Cursor):
+        def fetchall(self):
+            return [{"id": 1, "parent_id": None}, {"id": 2, "parent_id": 1}]
+    onprem.check_parent(Cur(), 1, 2, 1)
+    for target_id, parent_id in ((1, 2), (1, 1), (2, 99)):
+        with pytest.raises(HTTPException):
+            onprem.check_parent(Cur(), 1, target_id, parent_id)
+
+
+@pytest.mark.parametrize("reason,resolved", [("Parent device down: d1", True),
+                                             ("Already open when parent went down: d1", False)])
+def test_recovery_resolves_only_alerts_nobody_was_told_about(maintenance, monkeypatch, reason, resolved):
+    class Cur(_Cursor):
+        rowcount = 1
+
+        def fetchall(self):
+            if "FROM alerts" in self.sql[-1]:
+                return [{"id": 7, "aws_account_id": 1, "resource_id": "netcheck:2", "silenced_reason": reason}]
+            return []
+
+        def close(self):
+            pass
+
+    cur = Cur()
+    conn = type("Conn", (), {"cursor": lambda self, **kw: cur, "commit": lambda self: None,
+                             "close": lambda self: None, "rollback": lambda self: None})()
+    monkeypatch.setattr(maintenance, "get_connection", lambda: conn)
+    maintenance.sync_maintenance_silencing()
+    assert any("parent_recovered" in s for s in cur.sql) is resolved
+    assert any("silenced = 0, silenced_reason = NULL" in s for s in cur.sql) is not resolved

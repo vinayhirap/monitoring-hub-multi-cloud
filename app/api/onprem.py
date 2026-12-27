@@ -56,6 +56,7 @@ class TargetBody(BaseModel):
     port: Optional[int] = Field(default=None, ge=1, le=65535)
     credential_profile: Optional[str] = Field(default=None, max_length=50, pattern=r"^[A-Za-z0-9_-]*$")
     enabled: bool = True
+    parent_id: Optional[int] = Field(default=None, ge=1)
 
 
 def clean_target(body: TargetBody) -> dict:
@@ -80,6 +81,22 @@ def clean_target(body: TargetBody) -> dict:
             "port": body.port if body.kind in ("tcp", "snmp") else None,
             "credential_profile": (body.credential_profile or "default") if body.kind == "snmp" else None,
             "enabled": 1 if body.enabled else 0}
+
+
+def check_parent(cur, account_id, target_id, parent_id):
+    """The parent must be in the same project and must not sit behind this device (no loops)."""
+    if parent_id is None:
+        return
+    cur.execute("SELECT id, parent_id FROM onprem_targets WHERE aws_account_id = %s", (account_id,))
+    parents = {r["id"]: r["parent_id"] for r in cur.fetchall()}
+    if parent_id not in parents:
+        raise HTTPException(400, "Choose a parent from the same project")
+    seen, node = set(), parent_id
+    while node is not None and node not in seen:
+        if node == target_id:
+            raise HTTPException(400, "That parent would create a loop")
+        seen.add(node)
+        node = parents.get(node)
 
 
 def port_key(name: str) -> str:
@@ -249,9 +266,11 @@ def create_target(body: TargetBody, current_user: dict = Depends(require_permiss
                     (body.aws_account_id, row["name"]))
         if cur.fetchone():
             raise HTTPException(409, "That name is already used in this project")
-        cur.execute("INSERT INTO onprem_targets (aws_account_id, kind, name, address, port, credential_profile, enabled) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s)", (body.aws_account_id, row["kind"], row["name"],
-                    row["address"], row["port"], row["credential_profile"], row["enabled"]))
+        check_parent(cur, body.aws_account_id, None, body.parent_id)
+        cur.execute("INSERT INTO onprem_targets (aws_account_id, kind, name, address, port, credential_profile, "
+                    "enabled, parent_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", (body.aws_account_id, row["kind"],
+                    row["name"], row["address"], row["port"], row["credential_profile"], row["enabled"],
+                    body.parent_id))
         return {"id": cur.lastrowid}
     out = _run(work, commit=True)
     _register_alerting(body.aws_account_id, RESOURCE_TYPE[row["kind"]])
@@ -292,9 +311,10 @@ def update_target(target_id: int, body: TargetBody,
                     (body.aws_account_id, row["name"], target_id))
         if cur.fetchone():
             raise HTTPException(409, "That name is already used in this project")
+        check_parent(cur, body.aws_account_id, target_id, body.parent_id)
         cur.execute("UPDATE onprem_targets SET name = %s, address = %s, port = %s, credential_profile = %s, "
-                    "enabled = %s WHERE id = %s", (row["name"], row["address"], row["port"],
-                    row["credential_profile"], row["enabled"], target_id))
+                    "enabled = %s, parent_id = %s WHERE id = %s", (row["name"], row["address"], row["port"],
+                    row["credential_profile"], row["enabled"], body.parent_id, target_id))
         if not row["enabled"]:
             kind = RESOURCE_TYPE[row["kind"]]
             remove_resource(cur, body.aws_account_id, kind, f"{kind}:{target_id}")
@@ -314,6 +334,7 @@ def delete_target(target_id: int, current_user: dict = Depends(require_permissio
         _check_scope(current_user, old["aws_account_id"])
         kind = RESOURCE_TYPE[old["kind"]]
         remove_resource(cur, old["aws_account_id"], kind, f"{kind}:{target_id}")
+        cur.execute("UPDATE onprem_targets SET parent_id = NULL WHERE parent_id = %s", (target_id,))
         cur.execute("DELETE FROM onprem_targets WHERE id = %s", (target_id,))
         return {"status": "deleted"}
     return _run(work, commit=True)

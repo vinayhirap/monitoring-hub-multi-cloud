@@ -224,7 +224,8 @@ def test_dependency_walk_is_account_scoped_and_typed_from_table():
            "silence_downstream": 1}], 1),
         (lambda n: n.startswith("WITH RECURSIVE downstream"), [{"resource_id": "i-long-dependent"}], 1),
         (lambda n: n.startswith("UPDATE alerts SET silenced = 1"), [], 2),
-        (lambda n: n.startswith("SELECT id, aws_account_id, resource_id FROM alerts"), [], 0),
+        (lambda n: n.startswith("SELECT id, aws_account_id, resource_id, silenced_reason FROM alerts"), [], 0),
+        (lambda n: "FROM onprem_targets" in n, [], 0),
     ])
     mod = load_module("app/collector/maintenance.py")
     mod.sync_maintenance_silencing()
