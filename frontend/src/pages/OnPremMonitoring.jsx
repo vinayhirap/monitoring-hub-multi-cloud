@@ -3,12 +3,24 @@ import { Link } from "react-router-dom";
 import { getLiveAccounts } from "../api/api";
 import { listTargets, createTarget, updateTarget, deleteTarget } from "../api/onprem";
 import { useAuth } from "../auth/AuthContext";
-import { KINDS, targetState, formatBps } from "../utils/onpremView";
+import { KINDS, targetState, formatBps, buildMap } from "../utils/onpremView";
 import OnPremSetupGuide from "./OnPremSetupGuide";
 import "./OnPremMonitoring.css";
 
 const EMPTY = { id: null, aws_account_id: "", kind: "snmp", name: "", address: "", port: "", credential_profile: "default", enabled: true, parent_id: "" };
 const STATE_LABEL = { up: "Up", down: "Down", stale: "No recent data", waiting: "Waiting for collector", off: "Paused" };
+
+function MapNode({ node, onAdd }) {
+  const state = node.target ? targetState(node.target) : null;
+  return (
+    <li>
+      {state && <span className={`op-state op-${state}`}>{STATE_LABEL[state]}</span>} <strong>{node.name}</strong>
+      <small>{[node.address, node.via, node.target ? "" : "not monitored"].filter(Boolean).join(" · ")}</small>
+      {!node.target && onAdd && <button type="button" className="ui-btn" onClick={() => onAdd(node)}>Add</button>}
+      {node.children.length > 0 && <ul>{node.children.map(c => <MapNode key={c.key} node={c} onAdd={onAdd} />)}</ul>}
+    </li>
+  );
+}
 
 export default function OnPremMonitoring() {
   const { hasPermission } = useAuth();
@@ -66,6 +78,14 @@ export default function OnPremMonitoring() {
   const shown = targets.filter(t => !filter || String(t.aws_account_id) === filter);
   const count = state => shown.filter(t => targetState(t) === state).length;
   const set = key => e => setForm(f => ({ ...f, [key]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
+
+  const map = buildMap(shown);
+  // Opens the form pre-filled. A ping check by default: a reported address is not proof it may get the SNMP login.
+  const addFromMap = n => {
+    setError("");
+    setForm({ ...EMPTY, aws_account_id: String(n.project), kind: "ping", name: n.name.slice(0, 100), address: n.address || "" });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   return (
     <div className="op-page">
@@ -174,6 +194,15 @@ export default function OnPremMonitoring() {
                 </tbody>
               </table>
             </div>
+          )}
+
+          {map.length > 0 && (
+            <>
+              <h2 className="ui-h2">Network map</h2>
+              <div className="op-scroll op-map">
+                <ul>{map.map(n => <MapNode key={n.key} node={n} onAdd={canManage ? addFromMap : null} />)}</ul>
+              </div>
+            </>
           )}
         </>
       )}

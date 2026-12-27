@@ -277,3 +277,44 @@ def test_hub_accepts_and_has_thresholds_for_every_health_metric(onprem):
     raw = {"net_temp_c": 50, "net_fan_fault_pct": 100, "net_psu_fault_pct": 0, "net_sensor_fault_pct": 0}
     samples, _ = onprem.derive_samples("snmp", {"ok": True, "metrics": raw}, [])
     assert raw.items() <= samples.items()
+
+
+class _Tables:
+    def __init__(self, tables):
+        self.tables = tables
+
+    def read(self, oid):
+        return self.tables.get(oid, {})
+
+    def walk(self, oid):
+        return self.read(oid) or {}
+
+
+def test_neighbours_from_lldp_and_cdp_are_merged():
+    rem, cdp = collector.OID_LLDP_REM, collector.OID_CDP
+    out = collector.read_neighbors(_Tables({
+        rem + ".9": {"0.5.1": "access-sw1.site.local"}, rem + ".7": {"0.5.1": "Gi0/24"},
+        collector.OID_LLDP_LOC_PORT + ".4": {"5": "Gi0/1"},
+        collector.OID_LLDP_REM_ADDR: {"0.5.1.1.4.10.20.0.2": "2"},
+        cdp + ".6": {"3.1": "access-sw1", "4.1": "ap-2"}, cdp + ".4": {"4.1": "0A 14 00 09 "},
+    }), {"4": "Gi0/4"})
+    assert out[0] == {"name": "access-sw1.site.local", "port": "Gi0/1", "remote_port": "Gi0/24",
+                      "address": "10.20.0.2"}
+    assert out[1] == {"name": "ap-2", "port": "Gi0/4", "remote_port": "", "address": "10.20.0.9"}
+    assert len(out) == 2
+    assert collector.read_neighbors(_Tables({rem + ".9": None}), {}) is None
+
+
+def test_hub_keeps_old_neighbours_when_unknown_and_cuts_device_text(onprem):
+    assert onprem.clean_neighbors({}) is None
+    assert onprem.clean_neighbors({"neighbors": []}) == "[]"
+    assert len(onprem.clean_neighbors({"neighbors": [{"name": "x" * 500}] * 200})) < 60000
+
+
+def test_scan_stays_inside_allowed_networks():
+    found = collector.scan("10.20.0.0/29", ["10.20.0.0/16"],
+                           ping=lambda t: {"ok": t["address"].endswith(".2")})
+    assert found == ["10.20.0.2"]
+    for cidr, nets in (("10.30.0.0/24", ["10.20.0.0/16"]), ("10.0.0.0/8", ["10.0.0.0/8"]), ("junk", [])):
+        with pytest.raises(SystemExit):
+            collector.scan(cidr, nets, ping=lambda t: {"ok": True})

@@ -25,7 +25,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 CONFIG_PATH = os.environ.get("CLOUDOPS_COLLECTOR_CONFIG", "/etc/cloudops-collector/config.json")
 INTERVAL = 60
 WORKERS = 20
@@ -62,6 +62,14 @@ OID_JNX = "1.3.6.1.4.1.2636.3.1.13.1"
 OID_FGT = "1.3.6.1.4.1.12356.101.4"
 OID_HP = "1.3.6.1.4.1.11.2.14.11"
 OID_H3C = "1.3.6.1.4.1.25506.2.6.1.1.1.1"
+
+
+OID_LLDP_LOC_PORT = "1.0.8802.1.1.2.1.3.7.1"   # .3 port id, .4 description
+OID_LLDP_REM = "1.0.8802.1.1.2.1.4.1.1"         # .7 their port, .9 their name
+OID_LLDP_REM_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"  # the address is part of the row index
+OID_CDP = "1.3.6.1.4.1.9.9.23.1.2.1.1"          # .4 address, .6 name, .7 their port
+MAX_NEIGHBORS = 64
+MAX_SCAN = 1024
 
 
 class SnmpError(Exception):
@@ -286,6 +294,54 @@ def hardware_health(snmp):
     return metrics, [name for _, name, bad in health["parts"] if bad]
 
 
+def lldp_neighbors(snmp):
+    """None when the table could not be read."""
+    names = snmp.read(OID_LLDP_REM + ".9")
+    if names is None:
+        return None
+    if not names:
+        return []
+    ports = snmp.walk(OID_LLDP_REM + ".7")
+    local = snmp.walk(OID_LLDP_LOC_PORT + ".4") or snmp.walk(OID_LLDP_LOC_PORT + ".3")
+    addresses = {}
+    for index in snmp.walk(OID_LLDP_REM_ADDR):     # timeMark.localPort.remIndex.1(IPv4).4.a.b.c.d
+        parts = index.split(".")
+        if len(parts) == 9 and parts[3:5] == ["1", "4"]:
+            addresses[".".join(parts[:3])] = ".".join(parts[5:])
+    return [{"name": name, "port": local.get((index.split(".") + [""])[1], ""), "remote_port": ports.get(index, ""),
+             "address": addresses.get(index, "")} for index, name in names.items()]
+
+
+def cdp_address(value):
+    """CDP gives the address as 4 raw bytes, printed by net-snmp as hex."""
+    match = re.fullmatch(r"\s*((?:[0-9A-Fa-f]{2}\s+){3}[0-9A-Fa-f]{2})\s*", value or "")
+    return ".".join(str(int(part, 16)) for part in match.group(1).split()) if match else ""
+
+
+def cdp_neighbors(snmp, port_names):
+    names = snmp.walk(OID_CDP + ".6")
+    if not names:
+        return []
+    addresses, ports = snmp.walk(OID_CDP + ".4"), snmp.walk(OID_CDP + ".7")
+    return [{"name": name, "port": port_names.get(index.split(".")[0], ""), "remote_port": ports.get(index, ""),
+             "address": cdp_address(addresses.get(index))} for index, name in names.items()]
+
+
+def read_neighbors(snmp, port_names):
+    """LLDP, plus CDP for devices LLDP does not show. None = unknown, so the hub keeps what it had."""
+    lldp = lldp_neighbors(snmp)
+    cdp = cdp_neighbors(snmp, port_names)
+    if lldp is None and not cdp:
+        return None
+    out, seen = [], set()
+    for n in (lldp or []) + cdp:
+        key = n["name"].split(".")[0].lower()
+        if key and key not in seen:
+            seen.add(key)
+            out.append({k: str(v)[:100] for k, v in n.items()})
+    return out[:MAX_NEIGHBORS]
+
+
 def poll_snmp(target, profile, networks=DEFAULT_ALLOWED_NETWORKS):
     snmp = Snmp(allowed_address(target["address"], networks), target.get("port"), profile)
     try:
@@ -318,6 +374,9 @@ def poll_snmp(target, profile, networks=DEFAULT_ALLOWED_NETWORKS):
             names = snmp.read(OID_IF_DESCR)
         admin, oper = snmp.read(OID_IF_ADMIN), snmp.read(OID_IF_OPER)
         result = {"ok": True, "info": info, "metrics": metrics}
+        neighbors = read_neighbors(snmp, names or {})
+        if neighbors is not None:
+            result["neighbors"] = neighbors
         if not names or not admin or not oper:
             return result                              # port list unknown this time: the hub keeps what it had
         speed = snmp.walk(OID_IF_SPEED)
@@ -442,6 +501,27 @@ def run_target(target, config):
     return result
 
 
+def scan(cidr, networks, ping=check_ping):
+    """Addresses in `cidr` that answer ping. Sends no login of any kind."""
+    try:
+        wanted = ipaddress.ip_network(cidr, strict=False)
+        allowed = [ipaddress.ip_network(str(n), strict=False) for n in networks]
+    except (TypeError, ValueError):
+        sys.exit("Give a subnet like 10.20.1.0/24")
+    if not any(wanted.version == n.version and wanted.subnet_of(n) for n in allowed):
+        sys.exit("That subnet is outside allowed_networks in the collector config")
+    if wanted.num_addresses > MAX_SCAN:
+        sys.exit(f"Scan at most {MAX_SCAN} addresses at a time")
+
+    def alive(address):
+        try:
+            return address if ping({"address": address})["ok"] else None
+        except (OSError, subprocess.SubprocessError):
+            return None
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        return [a for a in pool.map(alive, [str(h) for h in wanted.hosts()]) if a]
+
+
 # ── hub ──────────────────────────────────────────────────────────────────
 
 def hub_request(config, path, body=None, token=None):
@@ -518,8 +598,19 @@ def main():
     parser.add_argument("--enroll", metavar="KEY")
     parser.add_argument("--insecure-dev", action="store_true", help="allow http:// (test systems only)")
     parser.add_argument("--test", action="store_true", help="poll once and print; send nothing")
+    parser.add_argument("--scan", metavar="SUBNET", help="list addresses that answer ping, then exit")
     args = parser.parse_args()
     config = load_config()
+    if args.scan:
+        found = scan(args.scan, config.get("allowed_networks", DEFAULT_ALLOWED_NETWORKS))
+        for address in found:
+            try:
+                name = socket.gethostbyaddr(address)[0]
+            except OSError:
+                name = ""
+            print(f"{address}\t{name}")
+        print(f"{len(found)} addresses answered")
+        return
     if args.enroll:
         if not args.hub:
             sys.exit("--enroll needs --hub")

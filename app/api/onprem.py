@@ -222,6 +222,10 @@ def _public(row):
         row["ports"] = [p for p in json.loads(row.pop("ports_json", None) or "[]") if not p.get("hidden")]
     except ValueError:
         row["ports"] = []
+    try:
+        row["neighbors"] = json.loads(row.pop("neighbors_json", None) or "[]")
+    except ValueError:
+        row["neighbors"] = []
     if row.get("last_checked_at"):
         row["last_checked_at"] = row["last_checked_at"].isoformat() + "Z"
     row.pop("created_at", None)
@@ -373,6 +377,18 @@ def _touch(cur, agent):
     cur.execute("UPDATE aws_accounts SET last_synced_at = NOW() WHERE id = %s", (agent["aws_account_id"],))
 
 
+def clean_neighbors(result):
+    """JSON to store, or None to keep the last answer. The text comes from the devices: cut it to size."""
+    raw = result.get("neighbors")
+    if not isinstance(raw, list):
+        return None
+    out = [{k: str(n.get(k) or "")[:100] for k in ("name", "port", "remote_port", "address")}
+           for n in raw[:64] if isinstance(n, dict) and n.get("name")]
+    while len(json.dumps(out)) > 60000:            # TEXT column
+        out.pop()
+    return json.dumps(out)
+
+
 def store_result(cur, account_id, target, result, now, resolved=None):
     """Returns (resource_type, series names) so the caller can register per-port thresholds after commit."""
     try:
@@ -403,9 +419,10 @@ def store_result(cur, account_id, target, result, now, resolved=None):
             resolved.extend(ids)
     info = result.get("info")
     cur.execute("UPDATE onprem_targets SET last_ok = %s, last_error = %s, last_checked_at = %s, "
-                "info = COALESCE(%s, info), ports_json = %s WHERE id = %s",
+                "info = COALESCE(%s, info), ports_json = %s, neighbors_json = COALESCE(%s, neighbors_json) "
+                "WHERE id = %s",
                 (1 if result.get("ok") else 0, str(result.get("error") or "")[:255] or None, now,
-                 str(info)[:255] if info else None, json.dumps(ports), target["id"]))
+                 str(info)[:255] if info else None, json.dumps(ports), clean_neighbors(result), target["id"]))
     return kind, list(samples)
 
 
