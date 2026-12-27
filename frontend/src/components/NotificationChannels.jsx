@@ -15,6 +15,7 @@ const TYPES = [
   { key: "slack",   label: "Slack",   hint: "Incoming-webhook URL (https://hooks.slack.com/…)" },
   { key: "teams",   label: "Teams",   hint: "Incoming-webhook / Workflow URL (https://…)" },
   { key: "webhook", label: "Webhook", hint: "https URL that receives a JSON POST" },
+  { key: "pagerduty", label: "PagerDuty", hint: "Integration key (Events API v2), 32 characters" },
   { key: "email",   label: "Email",   hint: "One or more addresses, comma-separated" },
 ];
 const BLANK = { id: null, name: "", type: "slack", target: "", min_severity: "CRITICAL", opened: true, escalated: true, enabled: true };
@@ -82,7 +83,7 @@ export default function NotificationChannels() {
   return (
     <div id="notifications">
       <Panel title="Notification channels"
-             subtitle="Send alerts to Slack, Teams, a webhook or a team mailbox. Maintenance-window alerts are never sent."
+             subtitle="Send alerts to Slack, Teams, PagerDuty, a webhook or a team mailbox. Maintenance-window alerts are never sent."
              actions={!form && <button type="button" className="ui-btn ui-btn-primary" onClick={() => { setErr(""); setForm({ ...BLANK }); }}>Add channel</button>}>
         {err && <div role="alert" className="ui-sub" style={{ color: "var(--crit-fg)", marginBottom: 8 }}>{err}</div>}
 
@@ -99,7 +100,7 @@ export default function NotificationChannels() {
               </select>
             </label>
             <label className="nc-field nc-wide">
-              <span className="nc-label">{form.type === "email" ? "Recipients" : "Destination URL"}</span>
+              <span className="nc-label">{form.type === "email" ? "Recipients" : form.type === "pagerduty" ? "Integration key" : "Destination URL"}</span>
               <input className="ui-input" type={form.type === "email" ? "text" : "password"} autoComplete="off"
                      value={form.target} onChange={e => setForm({ ...form, target: e.target.value })}
                      placeholder={form.id ? "Leave blank to keep the saved destination" : typeInfo?.hint} />

@@ -330,6 +330,11 @@ def run_once(tier="standard"):
             log_event("health_score_failed",
                       f"recompute_health_scores (post-evaluation) failed (non-fatal): {e}", severity="WARNING")
         try:
+            from app.notifications.sender import resolve_pagerduty_incidents
+            resolve_pagerduty_incidents()
+        except Exception as e:
+            log_event("pagerduty_resolve_failed", f"resolve_pagerduty_incidents failed (non-fatal): {e}", severity="WARNING")
+        try:
             from app.collector.escalation import evaluate_escalations
             evaluate_escalations()
         except Exception as e:

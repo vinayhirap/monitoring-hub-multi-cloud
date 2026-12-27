@@ -26,7 +26,8 @@ from app.db import get_connection
 logger = logging.getLogger(__name__)
 
 SEVERITY_RANK = {"WARNING": 1, "CRITICAL": 2}
-CHANNEL_TYPES = ("email", "slack", "teams", "webhook")
+CHANNEL_TYPES = ("email", "slack", "teams", "webhook", "pagerduty")
+PAGERDUTY_URL = "https://events.pagerduty.com/v2/enqueue"
 VALID_EVENTS = ("opened", "escalated")
 SEND_TIMEOUT_SECONDS = 6
 _EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
@@ -55,6 +56,10 @@ def validate_channel(ctype: str, target: str) -> str:
             if "\r" in a or "\n" in a or not _EMAIL_RE.match(a):
                 raise ValueError(f"not a valid email address: {a[:60]}")
         return ", ".join(addrs)
+    if ctype == "pagerduty":
+        if not re.fullmatch(r"[A-Za-z0-9]{32}", target):
+            raise ValueError("enter the 32-character integration key of an Events API v2 integration")
+        return target
     parts = urlsplit(target)
     if parts.scheme != "https" or not parts.hostname:
         raise ValueError("webhook targets must be a full https:// URL")
@@ -179,6 +184,19 @@ def deliver(channel: dict, message: dict) -> None:
                             "summary": message["headline"], "text": message["text"].replace("\n", "<br>")})
     elif ctype == "webhook":
         _post_json(target, {"source": "cloudops", **message["alert"], "message": message["text"]})
+    elif ctype == "pagerduty":
+        alert = message["alert"]
+        test = not alert.get("id")
+        key = "cloudops-test" if test else f"cloudops-alert-{alert['id']}"
+        _post_json(PAGERDUTY_URL, {
+            "routing_key": target, "event_action": "trigger", "dedup_key": key,
+            "payload": {
+                "summary": message["headline"][:1024], "source": str(alert.get("resource_id") or "cloudops")[:255],
+                "severity": "critical" if alert.get("severity") == "CRITICAL" else "warning",
+                "custom_details": {k: str(v) for k, v in alert.items() if v is not None},
+            }})
+        if test:                  # never leave a test incident open and paging someone
+            _post_json(PAGERDUTY_URL, {"routing_key": target, "event_action": "resolve", "dedup_key": key})
     else:
         raise RuntimeError(f"unknown channel type {ctype!r}")
 
@@ -241,6 +259,43 @@ def notify_alert_event(event: str, alert: dict) -> int:
             conn.close()
     except Exception as exc:
         logger.warning(f"[notify] notification fan-out failed: {_short_error(exc)}")
+        return 0
+
+
+# PagerDuty incidents stay open until told otherwise. Alerts are resolved from many places (evaluator, watchdog,
+# a person, ...), so instead of hooking each one, the scheduler closes whatever was sent and is now resolved.
+SQL_PAGERDUTY_OPEN = (
+    "SELECT c.id, c.name, c.target, l.alert_id FROM notification_channels c "
+    "JOIN (SELECT channel_id, alert_id, MAX(id) AS last_id FROM notification_log "
+    "      WHERE status = 'sent' AND alert_id > 0 GROUP BY channel_id, alert_id) s ON s.channel_id = c.id "
+    "JOIN notification_log l ON l.id = s.last_id JOIN alerts a ON a.id = l.alert_id "
+    "WHERE c.type = 'pagerduty' AND c.enabled = 1 AND l.event <> 'resolved' AND a.status = 'resolved' "
+    "AND a.resolved_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY LIMIT 100")
+
+
+def resolve_pagerduty_incidents() -> int:
+    """Returns how many incidents were closed. A failed one is retried next cycle, for up to a day. Never raises."""
+    try:
+        conn = get_connection()
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute(SQL_PAGERDUTY_OPEN)
+            closed = 0
+            for row in cur.fetchall():
+                channel = {"id": row["id"], "name": row["name"]}
+                try:
+                    _post_json(PAGERDUTY_URL, {"routing_key": row["target"], "event_action": "resolve",
+                                               "dedup_key": f"cloudops-alert-{row['alert_id']}"})
+                    _record(cur, channel, row["alert_id"], "resolved", "sent")
+                    closed += 1
+                except Exception as exc:
+                    _record(cur, channel, row["alert_id"], "resolved", "failed", _short_error(exc))
+            conn.commit()
+            return closed
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.warning(f"[notify] PagerDuty resolve failed: {_short_error(exc)}")
         return 0
 
 

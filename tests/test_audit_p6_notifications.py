@@ -212,3 +212,28 @@ def test_migration_080_defines_tables_and_permission():
     for needle in ("CREATE TABLE IF NOT EXISTS notification_channels", "CREATE TABLE IF NOT EXISTS notification_log",
                    "'notifications.manage'", "uq_notification_channel_name"):
         assert needle in sql
+
+
+KEY = "a" * 32
+
+
+def test_pagerduty_key_is_validated_and_never_shown():
+    m = load_module("app/notifications/sender.py")
+    assert m.validate_channel("pagerduty", f" {KEY} ") == KEY
+    for bad in ("short", "https://events.pagerduty.com/x", "!" * 32):
+        with pytest.raises(ValueError):
+            m.validate_channel("pagerduty", bad)
+    assert m.mask_target("pagerduty", KEY) == "(hidden)"
+
+
+def test_pagerduty_triggers_with_a_stable_key_and_a_test_closes_itself():
+    m = load_module("app/notifications/sender.py")
+    sent = []
+    m._post_json = lambda url, body: sent.append(body)
+    channel = {"type": "pagerduty", "target": KEY}
+    m.deliver(channel, {"headline": "x" * 2000, "text": "", "alert": {"id": 7, "severity": "CRITICAL"}})
+    assert [(b["event_action"], b["dedup_key"]) for b in sent] == [("trigger", "cloudops-alert-7")]
+    assert len(sent[0]["payload"]["summary"]) == 1024
+    sent.clear()
+    m.deliver(channel, {"headline": "t", "text": "", "alert": {"id": 0, "severity": "WARNING"}})
+    assert [b["event_action"] for b in sent] == ["trigger", "resolve"]
