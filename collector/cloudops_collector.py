@@ -9,6 +9,8 @@ from inside an on-prem site, then reports to the hub over HTTPS. Outbound only; 
 SNMP credentials live only in the config file. Needs Python 3.8+, net-snmp (snmpget, snmpbulkwalk) and ping.
 """
 import argparse
+import collections
+import difflib
 import ipaddress
 import json
 import os
@@ -19,13 +21,14 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 CONFIG_PATH = os.environ.get("CLOUDOPS_COLLECTOR_CONFIG", "/etc/cloudops-collector/config.json")
 INTERVAL = 60
 WORKERS = 20
@@ -70,6 +73,9 @@ OID_LLDP_REM_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"  # the address is part of the row
 OID_CDP = "1.3.6.1.4.1.9.9.23.1.2.1.1"          # .4 address, .6 name, .7 their port
 MAX_NEIGHBORS = 64
 MAX_SCAN = 1024
+STATE_DIR = os.environ.get("CLOUDOPS_COLLECTOR_STATE", "/var/lib/cloudops-collector")
+BACKUP_KEY = "/etc/cloudops-collector/backup_key"
+EVENTS_PER_REPORT = 20
 
 
 class SnmpError(Exception):
@@ -522,6 +528,191 @@ def scan(cidr, networks, ping=check_ping):
         return [a for a in pool.map(alive, [str(h) for h in wanted.hosts()]) if a]
 
 
+# ── device logs (syslog, SNMP traps) and config changes ───────────────────
+
+class Inbox:
+    """Messages waiting to be reported. Only senders that are monitored targets are kept."""
+    def __init__(self):
+        self.lock, self.sources, self.queues = threading.Lock(), {}, {}
+
+    def set_sources(self, targets):
+        sources = {}
+        for t in targets:
+            if t["kind"] == "http":
+                continue
+            try:
+                for info in socket.getaddrinfo(t["address"], None, type=socket.SOCK_DGRAM):
+                    sources.setdefault(info[4][0], t["id"])
+            except OSError:
+                pass
+        self.sources = sources
+
+    def put(self, target_id, source, severity, message):
+        with self.lock:
+            queue = self.queues.setdefault(target_id, collections.deque(maxlen=200))
+            queue.append({"source": source, "severity": severity, "message": message[:500]})
+
+    def received(self, address, source, severity, message):
+        target_id = self.sources.get(address.replace("::ffff:", ""))
+        if target_id is not None:
+            self.put(target_id, source, severity, message)
+
+    def drain(self, target_id):
+        with self.lock:
+            queue = self.queues.get(target_id)
+            return [queue.popleft() for _ in range(min(len(queue), EVENTS_PER_REPORT))] if queue else []
+
+    def requeue(self, results):
+        """The report did not reach the hub: keep the messages for the next cycle."""
+        with self.lock:
+            for r in results:
+                if r.get("events"):
+                    self.queues.setdefault(r["id"], collections.deque(maxlen=200)).extendleft(reversed(r["events"]))
+
+
+INBOX = Inbox()
+
+
+def parse_syslog(data):
+    """-> (severity 0..7, text). A message without a priority counts as a warning."""
+    text = data.decode("utf-8", "replace").strip("\x00\r\n ")
+    match = re.match(r"<(\d{1,3})>", text)
+    if not match:
+        return 4, text
+    return int(match.group(1)) % 8, text[match.end():]
+
+
+def parse_trap(line):
+    """One line of snmptrapd output -> (sender address, text), or None."""
+    parts = line.rstrip("\n").split("|", 2)
+    match = re.search(r"\[([0-9a-fA-F.:]+)\]", parts[1]) if len(parts) == 3 and parts[0] == "TRAP" else None
+    if not match:
+        return None
+    varbinds = [v for v in parts[2].split("\t") if not v.startswith(".1.3.6.1.2.1.1.3.0 ")]   # drop uptime
+    return match.group(1), "; ".join(varbinds)
+
+
+def syslog_listener(port, max_severity):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("0.0.0.0", port))
+        while True:
+            data, sender = sock.recvfrom(4096)
+            severity, text = parse_syslog(data)
+            if severity <= max_severity:
+                INBOX.received(sender[0], "syslog", severity, text)
+
+
+def trap_listener(port):
+    """SNMP v1/v2c traps, decoded by net-snmp's snmptrapd. The sender check above is the filter."""
+    conf = tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False)
+    conf.write("disableAuthorization yes\n")
+    conf.close()
+    process = subprocess.Popen(
+        ["snmptrapd", "-f", "-C", "-c", conf.name, "-Lo", "-On", "-F", "TRAP|%b|%v\n", f"udp:{port}"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace",
+        env=dict(os.environ, MIBS=""))
+    for line in process.stdout:
+        trap = parse_trap(line)
+        if trap:
+            INBOX.received(trap[0], "trap", 4, trap[1])
+    print(f"snmptrapd stopped (is port {port} free?)", file=sys.stderr, flush=True)
+
+
+def start_listeners(config):
+    listen = config.get("listen") or {}
+    jobs = []
+    if listen.get("syslog_port"):
+        jobs.append((syslog_listener, (int(listen["syslog_port"]), int(listen.get("syslog_max_severity", 4)))))
+    if listen.get("trap_port"):
+        jobs.append((trap_listener, (int(listen["trap_port"]),)))
+
+    def guarded(job, args):
+        try:
+            job(*args)
+        except Exception as exc:
+            print(f"{job.__name__} failed: {exc}", file=sys.stderr, flush=True)
+    for job, args in jobs:
+        threading.Thread(target=guarded, args=(job, args), daemon=True).start()
+
+
+VOLATILE = re.compile(r"(?i)^(!|#|Building configuration|Current configuration|ntp clock-period|#config-version)"
+                      r"|Last configuration change|set (password|passwd|psksecret) ENC ")
+
+
+def clean_config(text):
+    """Drop lines that differ on every read, so only real changes count."""
+    return [line.rstrip() for line in text.splitlines() if line.strip() and not VOLATILE.search(line.strip())]
+
+
+def ssh_config(address, device):
+    command = ["ssh", "-i", BACKUP_KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+               "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={STATE_DIR}/known_hosts",
+               "-l", str(device["user"]), "--", address, str(device.get("command", "show running-config"))]
+    result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=90,
+                            stdin=subprocess.DEVNULL)
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr.strip().splitlines() or ["ssh failed"])[-1][:200])
+    return result.stdout
+
+
+def backup_one(target, device, networks, fetch=ssh_config):
+    """Saves the config here (it holds secrets, so it is never sent). Returns a message when something changed."""
+    lines = clean_config(fetch(allowed_address(target["address"], networks), device))
+    if len(lines) < 5:
+        raise RuntimeError("the device returned almost nothing; check the command")
+    folder = os.path.join(STATE_DIR, "configs")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    path = os.path.join(folder, f"target-{int(target['id'])}.cfg")
+    try:
+        with open(path) as fh:
+            old = fh.read().splitlines()
+    except FileNotFoundError:
+        old = None
+    if old == lines:
+        return None
+    if old is not None:
+        os.replace(path, path + time.strftime(".%Y%m%d-%H%M%S"))
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    if old is None:
+        return "First config backup saved"
+    diff = list(difflib.unified_diff(old, lines, lineterm="", n=0))[2:]
+    added, removed = sum(d.startswith("+") for d in diff), sum(d.startswith("-") for d in diff)
+    return f"Configuration changed: {added} lines added, {removed} removed"
+
+
+class Backups:
+    """Runs in the background: a slow device must not delay polling."""
+    def __init__(self):
+        self.last, self.thread = 0, None
+
+    def maybe_start(self, targets, config):
+        settings = config.get("config_backup") or {}
+        devices = settings.get("devices") or {}       # only devices named here are ever logged in to
+        interval = max(1, float(settings.get("interval_hours", 6))) * 3600
+        if not devices or (self.thread and self.thread.is_alive()) or time.time() - self.last < interval:
+            return
+        wanted = [(t, devices[t["address"]]) for t in targets if t["address"] in devices]
+        if not wanted:
+            return
+        self.last = time.time()
+        networks = config.get("allowed_networks", DEFAULT_ALLOWED_NETWORKS)
+
+        def work():
+            for target, device in wanted:
+                try:
+                    message = backup_one(target, device, networks)
+                    if message:
+                        INBOX.put(target["id"], "config", 5, message)
+                except Exception as exc:
+                    INBOX.put(target["id"], "config", 3, f"Config backup failed: {exc}")
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+
+
+BACKUPS = Backups()
+
+
 # ── hub ──────────────────────────────────────────────────────────────────
 
 def hub_request(config, path, body=None, token=None):
@@ -584,11 +775,21 @@ def enroll(config, hub, key, insecure):
 
 def cycle(config, send=True):
     targets = hub_request(config, "/api/onprem/collector/targets", token=config["token"])["targets"]
+    INBOX.set_sources(targets)
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         results = list(pool.map(lambda t: run_target(t, config), targets))
     if send:
-        for batch in batches(results):
-            hub_request(config, "/api/onprem/collector/report", {"results": batch}, token=config["token"])
+        BACKUPS.maybe_start(targets, config)
+        for result in results:
+            events = INBOX.drain(result["id"])
+            if events:
+                result["events"] = events
+        try:
+            for batch in batches(results):
+                hub_request(config, "/api/onprem/collector/report", {"results": batch}, token=config["token"])
+        except Exception:
+            INBOX.requeue(results)
+            raise
     return results
 
 
@@ -621,6 +822,7 @@ def main():
     if args.test:
         print(json.dumps(cycle(config, send=False), indent=2))
         return
+    start_listeners(config)                            # changing "listen" needs a restart
     while True:
         started = time.time()
         try:

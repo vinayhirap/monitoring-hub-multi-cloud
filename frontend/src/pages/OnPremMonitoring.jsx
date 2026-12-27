@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { getLiveAccounts } from "../api/api";
-import { listTargets, createTarget, updateTarget, deleteTarget } from "../api/onprem";
+import { listTargets, listEvents, createTarget, updateTarget, deleteTarget } from "../api/onprem";
 import { useAuth } from "../auth/AuthContext";
 import { KINDS, targetState, formatBps, buildMap } from "../utils/onpremView";
 import OnPremSetupGuide from "./OnPremSetupGuide";
@@ -27,6 +27,7 @@ export default function OnPremMonitoring() {
   const canManage = hasPermission("hostagents.manage");
   const [projects, setProjects] = useState([]);
   const [targets, setTargets] = useState([]);
+  const [events, setEvents] = useState([]);
   const [filter, setFilter] = useState("");
   const [form, setForm] = useState(null);
   const [openPorts, setOpenPorts] = useState(null);
@@ -41,6 +42,7 @@ export default function OnPremMonitoring() {
       const seen = new Map(accounts.filter(a => a.provider === "onprem").map(a => [a.id, a.account_name]));
       setProjects([...seen].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)));
       setTargets(rows); setLoadError("");
+      listEvents().then(setEvents).catch(() => setEvents([]));   // the rest of the page works without it
     } catch (e) {
       if (e?.status === 404) setOff(true); else setLoadError(e.detail || e.message);
     } finally {
@@ -80,6 +82,7 @@ export default function OnPremMonitoring() {
   const set = key => e => setForm(f => ({ ...f, [key]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
 
   const map = buildMap(shown);
+  const shownEvents = events.filter(e => shown.some(t => t.aws_account_id === e.aws_account_id));
   // Opens the form pre-filled. A ping check by default: a reported address is not proof it may get the SNMP login.
   const addFromMap = n => {
     setError("");
@@ -194,6 +197,21 @@ export default function OnPremMonitoring() {
                 </tbody>
               </table>
             </div>
+          )}
+
+          {shownEvents.length > 0 && (
+            <>
+              <h2 className="ui-h2">Device messages</h2>
+              <div className="op-scroll">
+                <table className="ui-table">
+                  <thead><tr><th>Time</th><th>Device</th><th>Source</th><th>Message</th></tr></thead>
+                  <tbody>{shownEvents.map(e => (
+                    <tr key={e.id}><td>{new Date(e.received_at).toLocaleString()}</td><td>{e.name}</td>
+                      <td>{e.source}{e.severity <= 3 ? " (error)" : ""}</td><td>{e.message}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </>
           )}
 
           {map.length > 0 && (

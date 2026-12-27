@@ -318,3 +318,58 @@ def test_scan_stays_inside_allowed_networks():
     for cidr, nets in (("10.30.0.0/24", ["10.20.0.0/16"]), ("10.0.0.0/8", ["10.0.0.0/8"]), ("junk", [])):
         with pytest.raises(SystemExit):
             collector.scan(cidr, nets, ping=lambda t: {"ok": True})
+
+
+def test_syslog_and_trap_text_is_parsed():
+    assert collector.parse_syslog(b"<187>link down\n") == (3, "link down")
+    assert collector.parse_syslog(b"no priority") == (4, "no priority")
+    line = ("TRAP|UDP: [10.20.0.2]:5000->[10.20.0.1]:162|.1.3.6.1.2.1.1.3.0 = Timeticks: (1) 0:00:00.01\t"
+            ".1.3.6.1.6.3.1.1.4.1.0 = OID: .1.3.6.1.6.3.1.1.5.3\n")
+    assert collector.parse_trap(line) == ("10.20.0.2", ".1.3.6.1.6.3.1.1.4.1.0 = OID: .1.3.6.1.6.3.1.1.5.3")
+    assert collector.parse_trap("NET-SNMP version 5.9") is None
+
+
+def test_only_monitored_senders_are_kept_and_unsent_messages_come_back():
+    inbox = collector.Inbox()
+    inbox.set_sources([{"id": 1, "kind": "snmp", "address": "10.20.0.2"}])
+    inbox.received("10.20.0.99", "syslog", 3, "stranger")
+    inbox.received("10.20.0.2", "syslog", 3, "first")
+    inbox.received("10.20.0.2", "syslog", 3, "second")
+    events = inbox.drain(1)
+    inbox.requeue([{"id": 1, "events": events}])
+    assert [e["message"] for e in inbox.drain(1)] == ["first", "second"]
+
+
+def test_config_backup_reports_only_real_changes(monkeypatch, tmp_path):
+    monkeypatch.setattr(collector, "STATE_DIR", str(tmp_path))
+    target = {"id": 3, "address": "10.20.0.2"}
+    base = "\n".join(f"line {i}" for i in range(8))
+    text = {"now": "! Last configuration change at 1\n" + base}
+
+    def run():
+        return collector.backup_one(target, {"user": "u"}, ["10.0.0.0/8"], fetch=lambda a, d: text["now"])
+    assert run() == "First config backup saved"
+    text["now"] = "! Last configuration change at 2\n" + base
+    assert run() is None
+    text["now"] = base + "\nsnmp-server community public"
+    assert run() == "Configuration changed: 1 lines added, 0 removed"
+    assert len(list((tmp_path / "configs").iterdir())) == 2
+    text["now"] = "error"
+    with pytest.raises(RuntimeError):
+        run()
+
+
+def test_hub_stores_only_well_formed_events(onprem):
+    class Cur:
+        rows = []
+
+        def executemany(self, sql, rows):
+            self.rows = rows
+
+        def execute(self, sql, params=()):
+            pass
+    cur = Cur()
+    onprem.store_events(cur, 1, 2, {"events": [
+        {"source": "syslog", "severity": 3, "message": "x" * 900}, {"source": "evil", "severity": 3},
+        {"source": "trap", "severity": "3"}, "junk"]}, None)
+    assert len(cur.rows) == 1 and len(cur.rows[0][5]) == 500

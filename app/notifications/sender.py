@@ -26,7 +26,7 @@ from app.db import get_connection
 logger = logging.getLogger(__name__)
 
 SEVERITY_RANK = {"WARNING": 1, "CRITICAL": 2}
-CHANNEL_TYPES = ("email", "slack", "teams", "webhook", "pagerduty")
+CHANNEL_TYPES = ("email", "slack", "teams", "webhook", "pagerduty", "servicenow")
 PAGERDUTY_URL = "https://events.pagerduty.com/v2/enqueue"
 VALID_EVENTS = ("opened", "escalated")
 SEND_TIMEOUT_SECONDS = 6
@@ -60,6 +60,16 @@ def validate_channel(ctype: str, target: str) -> str:
         if not re.fullmatch(r"[A-Za-z0-9]{32}", target):
             raise ValueError("enter the 32-character integration key of an Events API v2 integration")
         return target
+    if ctype == "servicenow":
+        fields = target.split()
+        if len(fields) != 3:
+            raise ValueError("enter: https://yourcompany.service-now.com username password")
+        url = urlsplit(fields[0])
+        if url.scheme != "https" or not url.hostname or url.username or url.password:
+            raise ValueError("start with the instance address, a full https:// URL")
+        from app.collector.synthetic import validate_target
+        validate_target("http", fields[0])
+        return " ".join(fields)
     parts = urlsplit(target)
     if parts.scheme != "https" or not parts.hostname:
         raise ValueError("webhook targets must be a full https:// URL")
@@ -73,6 +83,8 @@ def validate_channel(ctype: str, target: str) -> str:
 def mask_target(ctype: str, target: str) -> str:
     if ctype == "email":
         return target
+    if ctype == "servicenow":
+        target = (target.split() or [""])[0]              # never show the login
     try:
         host = urlsplit(target).hostname or ""
     except ValueError:
@@ -154,6 +166,51 @@ def _post_json(url: str, payload: dict) -> None:
         raise RuntimeError(f"endpoint answered HTTP {resp.status_code}")
 
 
+def _servicenow(target: str, method: str, path: str, body: dict = None) -> dict:
+    from app.collector.synthetic import _guarded_session
+    base, user, password = target.split()
+    session = _guarded_session()
+    try:
+        resp = session.request(method, base.rstrip("/") + "/api/now/table/incident" + path,
+                               data=None if body is None else json.dumps(body), auth=(user, password),
+                               headers={"Content-Type": "application/json", "Accept": "application/json"},
+                               timeout=SEND_TIMEOUT_SECONDS, allow_redirects=False)
+        if resp.status_code >= 300:
+            raise RuntimeError(f"ServiceNow answered HTTP {resp.status_code}")
+        return resp.json()
+    finally:
+        session.close()
+
+
+def _servicenow_find(target: str, key: str):
+    found = _servicenow(target, "GET", f"?sysparm_query=correlation_id={key}&sysparm_fields=sys_id&sysparm_limit=1")
+    rows = found.get("result") or []
+    return rows[0]["sys_id"] if rows else None
+
+
+def _servicenow_open(target: str, message: dict) -> None:
+    alert = message["alert"]
+    if not alert.get("id"):                       # the Test button only checks the address and login
+        _servicenow(target, "GET", "?sysparm_limit=1")
+        return
+    key = f"cloudops-alert-{alert['id']}"
+    existing = _servicenow_find(target, key)
+    if existing:                                  # escalation: a note on the same incident
+        _servicenow(target, "PATCH", f"/{existing}", {"work_notes": message["text"]})
+        return
+    level = "1" if alert.get("severity") == "CRITICAL" else "2"
+    _servicenow(target, "POST", "", {"short_description": message["headline"][:160], "description": message["text"],
+                                     "urgency": level, "impact": level, "correlation_id": key})
+
+
+def _servicenow_resolve(target: str, alert_id: int) -> None:
+    existing = _servicenow_find(target, f"cloudops-alert-{alert_id}")
+    if existing:
+        _servicenow(target, "PATCH", f"/{existing}", {
+            "state": "6", "close_code": "Solution provided",
+            "close_notes": "The CloudOps alert behind this incident has resolved."})
+
+
 def deliver(channel: dict, message: dict) -> None:
     """Raises on failure. Transport only; logging/recording is the caller's job."""
     ctype, target = channel["type"], channel["target"]
@@ -184,6 +241,8 @@ def deliver(channel: dict, message: dict) -> None:
                             "summary": message["headline"], "text": message["text"].replace("\n", "<br>")})
     elif ctype == "webhook":
         _post_json(target, {"source": "cloudops", **message["alert"], "message": message["text"]})
+    elif ctype == "servicenow":
+        _servicenow_open(target, message)
     elif ctype == "pagerduty":
         alert = message["alert"]
         test = not alert.get("id")
@@ -265,11 +324,11 @@ def notify_alert_event(event: str, alert: dict) -> int:
 # PagerDuty incidents stay open until told otherwise. Alerts are resolved from many places (evaluator, watchdog,
 # a person, ...), so instead of hooking each one, the scheduler closes whatever was sent and is now resolved.
 SQL_PAGERDUTY_OPEN = (
-    "SELECT c.id, c.name, c.target, l.alert_id FROM notification_channels c "
+    "SELECT c.id, c.name, c.type, c.target, l.alert_id FROM notification_channels c "
     "JOIN (SELECT channel_id, alert_id, MAX(id) AS last_id FROM notification_log "
     "      WHERE status = 'sent' AND alert_id > 0 GROUP BY channel_id, alert_id) s ON s.channel_id = c.id "
     "JOIN notification_log l ON l.id = s.last_id JOIN alerts a ON a.id = l.alert_id "
-    "WHERE c.type = 'pagerduty' AND c.enabled = 1 AND l.event <> 'resolved' AND a.status = 'resolved' "
+    "WHERE c.type IN ('pagerduty', 'servicenow') AND c.enabled = 1 AND l.event <> 'resolved' AND a.status = 'resolved' "
     "AND a.resolved_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY LIMIT 100")
 
 
@@ -284,8 +343,11 @@ def resolve_pagerduty_incidents() -> int:
             for row in cur.fetchall():
                 channel = {"id": row["id"], "name": row["name"]}
                 try:
-                    _post_json(PAGERDUTY_URL, {"routing_key": row["target"], "event_action": "resolve",
-                                               "dedup_key": f"cloudops-alert-{row['alert_id']}"})
+                    if row.get("type") == "servicenow":
+                        _servicenow_resolve(row["target"], row["alert_id"])
+                    else:
+                        _post_json(PAGERDUTY_URL, {"routing_key": row["target"], "event_action": "resolve",
+                                                   "dedup_key": f"cloudops-alert-{row['alert_id']}"})
                     _record(cur, channel, row["alert_id"], "resolved", "sent")
                     closed += 1
                 except Exception as exc:

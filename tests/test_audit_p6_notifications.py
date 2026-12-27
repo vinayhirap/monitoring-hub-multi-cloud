@@ -237,3 +237,35 @@ def test_pagerduty_triggers_with_a_stable_key_and_a_test_closes_itself():
     sent.clear()
     m.deliver(channel, {"headline": "t", "text": "", "alert": {"id": 0, "severity": "WARNING"}})
     assert [b["event_action"] for b in sent] == ["trigger", "resolve"]
+
+
+SNOW = "https://acme.service-now.com bot s3cret"
+
+
+def test_servicenow_login_is_never_shown():
+    m = load_module("app/notifications/sender.py")
+    assert m.mask_target("servicenow", SNOW) == "https://acme.service-now.com/…"
+    for bad in ("https://acme.service-now.com", "http://acme.service-now.com u p"):
+        with pytest.raises(ValueError):
+            m.validate_channel("servicenow", bad)
+
+
+def test_servicenow_opens_once_then_adds_notes_and_resolves():
+    m = load_module("app/notifications/sender.py")
+    calls, found = [], {"result": []}
+
+    def fake(target, method, path, body=None):
+        calls.append((method, body))
+        return found if method == "GET" else {}
+    m._servicenow = fake
+    message = {"headline": "h", "text": "t", "alert": {"id": 7, "severity": "CRITICAL"}}
+    m.deliver({"type": "servicenow", "target": SNOW}, message)
+    assert calls[-1][0] == "POST" and calls[-1][1]["correlation_id"] == "cloudops-alert-7"
+    found["result"] = [{"sys_id": "abc"}]
+    m.deliver({"type": "servicenow", "target": SNOW}, message)
+    assert calls[-1] == ("PATCH", {"work_notes": "t"})
+    m._servicenow_resolve(SNOW, 7)
+    assert calls[-1][1]["state"] == "6"
+    calls.clear()
+    m.deliver({"type": "servicenow", "target": SNOW}, {"headline": "h", "text": "t", "alert": {"id": 0}})
+    assert [c[0] for c in calls] == ["GET"]

@@ -22,6 +22,14 @@ if ! command -v snmpbulkwalk >/dev/null || ! command -v ping >/dev/null || ! com
   else echo "install python3, net-snmp tools and ping, then run again" >&2; exit 1; fi
 fi
 
+# For SNMP traps and config backup. Debian starts its own snmptrapd on install: stop it only if we installed it.
+if ! command -v snmptrapd >/dev/null || ! command -v ssh >/dev/null; then
+  HAD_TRAPD=$(command -v snmptrapd || true)
+  if command -v apt-get >/dev/null; then apt-get update -q && apt-get install -y -q snmptrapd openssh-client
+  elif command -v dnf >/dev/null; then dnf install -y net-snmp openssh-clients; fi
+  if [ -z "$HAD_TRAPD" ]; then systemctl disable --now snmptrapd.socket snmptrapd.service >/dev/null 2>&1 || true; fi
+fi
+
 id cloudops-collector >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin cloudops-collector
 install -d -m 0755 /opt/cloudops-collector
 curl -fsSL "${HUB%/}/api/onprem/collector/cloudops_collector.py" -o /opt/cloudops-collector/cloudops_collector.py
@@ -41,7 +49,9 @@ User=cloudops-collector
 ExecStart=/usr/bin/python3 /opt/cloudops-collector/cloudops_collector.py
 Restart=always
 RestartSec=10
-AmbientCapabilities=CAP_NET_RAW
+AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
+StateDirectory=cloudops-collector
+StateDirectoryMode=0700
 ProtectSystem=full
 ProtectHome=true
 PrivateTmp=true

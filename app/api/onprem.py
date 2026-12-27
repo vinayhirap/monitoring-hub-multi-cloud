@@ -247,6 +247,25 @@ def list_targets(current_user: dict = Depends(require_permission("hostagents.vie
     return _run(work)
 
 
+@router.get("/events")
+def list_events(current_user: dict = Depends(require_permission("hostagents.view"))):
+    _require_enabled()
+    accessible = get_accessible_account_ids(current_user)
+
+    def work(cur):
+        where, params = "", []
+        if accessible is not None:
+            if not accessible:
+                return []
+            where = f"WHERE e.aws_account_id IN ({','.join(['%s'] * len(accessible))}) "
+            params = list(accessible)
+        cur.execute("SELECT e.id, e.aws_account_id, t.name, e.received_at, e.source, e.severity, e.message "
+                    "FROM onprem_events e JOIN onprem_targets t ON t.id = e.target_id " + where +
+                    "ORDER BY e.id DESC LIMIT 100", tuple(params))
+        return [dict(r, received_at=r["received_at"].isoformat() + "Z") for r in cur.fetchall()]
+    return _run(work)
+
+
 def _register_alerting(account_id, resource_type):
     """Selects the default metrics and creates their thresholds. Additive: never re-enables what a user turned off."""
     try:
@@ -340,6 +359,7 @@ def delete_target(target_id: int, current_user: dict = Depends(require_permissio
         kind = RESOURCE_TYPE[old["kind"]]
         remove_resource(cur, old["aws_account_id"], kind, f"{kind}:{target_id}")
         cur.execute("UPDATE onprem_targets SET parent_id = NULL WHERE parent_id = %s", (target_id,))
+        cur.execute("DELETE FROM onprem_events WHERE target_id = %s", (target_id,))
         cur.execute("DELETE FROM onprem_targets WHERE id = %s", (target_id,))
         return {"status": "deleted"}
     return _run(work, commit=True)
@@ -387,6 +407,22 @@ def clean_neighbors(result):
     while len(json.dumps(out)) > 60000:            # TEXT column
         out.pop()
     return json.dumps(out)
+
+
+def store_events(cur, account_id, target_id, result, now):
+    """Keeps 7 days per device. The text comes from devices: check every field."""
+    raw = result.get("events")
+    if not isinstance(raw, list):
+        return
+    rows = [(account_id, target_id, now, e["source"], e["severity"], str(e.get("message") or "")[:500])
+            for e in raw[:20] if isinstance(e, dict) and e.get("source") in ("syslog", "trap", "config")
+            and isinstance(e.get("severity"), int) and 0 <= e["severity"] <= 7]
+    if not rows:
+        return
+    cur.executemany("INSERT INTO onprem_events (aws_account_id, target_id, received_at, source, severity, message) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)", rows)
+    cur.execute("DELETE FROM onprem_events WHERE target_id = %s AND received_at < UTC_TIMESTAMP() - INTERVAL 7 DAY",
+                (target_id,))
 
 
 def store_result(cur, account_id, target, result, now, resolved=None):
@@ -453,6 +489,7 @@ def process_report(agent, results):
             if not target:                       # another project's id, or deleted since the collector asked
                 continue
             kind, names = store_result(cur, account_id, target, result, now, resolved)
+            store_events(cur, account_id, target["id"], result, now)
             series.setdefault(kind, set()).update(names)
             accepted += 1
         _touch(cur, agent)
