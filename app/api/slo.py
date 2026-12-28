@@ -108,7 +108,8 @@ def _compute_status(cursor, slo: dict) -> dict:
               -- downtime that was NOT real must not burn error budget:
               -- planned maintenance (silenced), and alerts the system closed
               -- because they were never genuine (placeholder/duplicate/...)
-              AND a.silenced = 0
+              AND (a.silenced = 0 OR a.silenced_reason LIKE 'Parent device down:%%'
+                   OR a.silenced_reason LIKE 'Already open when parent went down:%%')
               AND COALESCE(a.resolution_reason, '') NOT IN
                   ('duplicate', 'placeholder_threshold', 'threshold_disabled', 'bulk_clear')
               {metric_clause}
@@ -116,7 +117,7 @@ def _compute_status(cursor, slo: dict) -> dict:
               AND a.triggered_at <= NOW()
         """, tuple(params))
         row = cursor.fetchone()
-        bad_seconds = row["bad_seconds"] or 0
+        bad_seconds = float(row["bad_seconds"] or 0)   # MySQL SUM() gives Decimal, which cannot divide a float
         # NOTE: overlapping CRITICAL alerts on the same resource/metric
         # window would double-count here -- an accepted approximation,
         # same "probable, not exact" honesty as every other derived

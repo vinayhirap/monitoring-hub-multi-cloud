@@ -36,6 +36,7 @@ PUBLIC_ALLOWLIST = {
     ("POST", "/api/host-agents/ingest"),            # host agent ingest: authenticates with its own agent bearer token (authenticate_agent); implemented in app/hostagents/ingest.py; 404 unless HOST_AGENT_ENABLED
     ("GET", "/api/onprem/collector/targets"),        # site collector: agent bearer token checked inside (on-prem projects only); 404 unless HOST_AGENT_ENABLED
     ("POST", "/api/onprem/collector/report"),        # same agent token; accepts readings only for that project's targets
+    ("POST", "/api/onprem/collector/scan-result"),   # same agent token; only the collector that claimed that scan can answer it
     ("GET", "/api/onprem/collector/{filename}"),     # download of the collector script and installer (fixed two names, no secrets)
 }
 

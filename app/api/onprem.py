@@ -448,9 +448,116 @@ async def collector_targets(request: Request):
         cur.execute("SELECT id, kind, address, port, credential_profile FROM onprem_targets "
                     "WHERE aws_account_id = %s AND enabled = 1 ORDER BY id", (agent["aws_account_id"],))
         rows = cur.fetchall()
+        scans = claim_scan(cur, agent)
         _touch(cur, agent)
-        return {"targets": rows}
+        return {"targets": rows, "scans": scans}
     return await run_in_threadpool(_run, work, True)
+
+
+# ── subnet scans: asked for on the page, run by the project's collector ──
+
+def claim_scan(cur, agent) -> list:
+    """Hands the oldest waiting scan to this collector, once."""
+    cur.execute("SELECT id, cidr FROM onprem_scans WHERE aws_account_id = %s AND status = 'pending' "
+                "ORDER BY id LIMIT 1 FOR UPDATE", (agent["aws_account_id"],))
+    job = cur.fetchone()
+    if not job:
+        return []
+    cur.execute("UPDATE onprem_scans SET status = 'running', host_agent_id = %s WHERE id = %s",
+                (agent["host_agent_id"], job["id"]))
+    return [{"id": job["id"], "cidr": job["cidr"]}]
+
+
+def clean_subnet(text: str) -> str:
+    """A private IPv4 subnet of at most 1024 addresses. The collector checks its own allowed list too."""
+    try:
+        network = ipaddress.ip_network(str(text).strip(), strict=False)
+    except ValueError:
+        raise HTTPException(400, "Enter a subnet like 10.20.1.0/24")
+    if network.version != 4 or not network.is_private or network.is_link_local or network.num_addresses > 1024:
+        raise HTTPException(400, "Use a private IPv4 subnet of /22 or smaller")
+    return str(network)
+
+
+def clean_found(raw) -> list:
+    out = []
+    for item in (raw if isinstance(raw, list) else [])[:1024]:
+        try:
+            out.append({"address": str(ipaddress.ip_address(item["address"])), "name": str(item.get("name") or "")[:100]})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+@router.post("/collector/scan-result")
+async def collector_scan_result(request: Request):
+    agent = await _collector(request)
+    try:
+        body = json.loads(await _read_capped(request))
+        scan_id = int(body["id"])
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "body must be JSON with the scan id")
+    error = str(body.get("error") or "")[:250] or None
+
+    def work(cur):
+        cur.execute("UPDATE onprem_scans SET status = %s, error = %s, found_json = %s, finished_at = UTC_TIMESTAMP() "
+                    "WHERE id = %s AND aws_account_id = %s AND host_agent_id = %s AND status = 'running'",
+                    ("failed" if error else "done", error, json.dumps(clean_found(body.get("found"))), scan_id,
+                     agent["aws_account_id"], agent["host_agent_id"]))
+        return {"status": "saved"}
+    return await run_in_threadpool(_run, work, True)
+
+
+class ScanBody(BaseModel):
+    aws_account_id: int = Field(ge=1)
+    cidr: str = Field(min_length=7, max_length=18)
+
+
+@router.post("/scans")
+def request_scan(body: ScanBody, current_user: dict = Depends(require_permission("hostagents.manage"))):
+    _require_enabled()
+    _check_scope(current_user, body.aws_account_id)
+    cidr = clean_subnet(body.cidr)
+
+    def work(cur):
+        cur.execute("SELECT id FROM aws_accounts WHERE id = %s AND provider = 'onprem' AND status = 'active'",
+                    (body.aws_account_id,))
+        if not cur.fetchone():
+            raise HTTPException(404, "Not found")
+        cur.execute("SELECT id FROM onprem_scans WHERE aws_account_id = %s AND status IN ('pending','running') "
+                    "AND requested_at >= UTC_TIMESTAMP() - INTERVAL 10 MINUTE", (body.aws_account_id,))
+        if cur.fetchone():
+            raise HTTPException(409, "A scan is already running for this project")
+        cur.execute("DELETE FROM onprem_scans WHERE aws_account_id = %s", (body.aws_account_id,))
+        cur.execute("INSERT INTO onprem_scans (aws_account_id, cidr, status, requested_at) "
+                    "VALUES (%s, %s, 'pending', UTC_TIMESTAMP())", (body.aws_account_id, cidr))
+        return {"status": "queued"}
+    return _run(work, commit=True)
+
+
+@router.get("/scans")
+def list_scans(current_user: dict = Depends(require_permission("hostagents.view"))):
+    _require_enabled()
+    accessible = get_accessible_account_ids(current_user)
+
+    def work(cur):
+        cur.execute("SELECT id, aws_account_id, cidr, status, error, found_json, "
+                    "requested_at < UTC_TIMESTAMP() - INTERVAL 10 MINUTE AS expired FROM onprem_scans ORDER BY id")
+        out = []
+        for row in cur.fetchall():
+            if accessible is not None and row["aws_account_id"] not in accessible:
+                continue
+            if row.pop("expired") and row["status"] in ("pending", "running"):
+                row.update(status="failed", error="No collector answered. Check that it is running and up to date.")
+            try:
+                row["found"] = json.loads(row.pop("found_json", None) or "[]")
+            except ValueError:
+                row["found"] = []
+            out.append(row)
+        return out
+    return _run(work)
 
 
 def _touch(cur, agent):
@@ -489,6 +596,7 @@ def store_events(cur, account_id, target_id, result, now):
 
 LIVE_SECONDS, BACKFILL_SECONDS = 180, 86400
 LOG_ERROR_WINDOW_MINUTES = 15
+CONFIG_CHANGE_WINDOW_MINUTES = 30
 
 
 def reading_age(result) -> int:
@@ -501,9 +609,13 @@ def log_error_samples(cur, target_id) -> dict:
     """Error messages from the device in the last few minutes, so they can raise an alert. Empty for a
     device that has never sent anything."""
     cur.execute("SELECT COUNT(*) AS total, SUM(severity <= 3 AND received_at >= UTC_TIMESTAMP() - INTERVAL %s MINUTE) "
-                "AS errors FROM onprem_events WHERE target_id = %s", (LOG_ERROR_WINDOW_MINUTES, target_id))
+                "AS errors, SUM(source = 'config' AND message LIKE %s AND received_at >= UTC_TIMESTAMP() - "
+                "INTERVAL %s MINUTE) AS changes FROM onprem_events WHERE target_id = %s",
+                (LOG_ERROR_WINDOW_MINUTES, "Configuration changed%", CONFIG_CHANGE_WINDOW_MINUTES, target_id))
     row = cur.fetchone() or {}
-    return {"net_log_errors": int(row.get("errors") or 0)} if row.get("total") else {}
+    if not row.get("total"):
+        return {}
+    return {"net_log_errors": int(row.get("errors") or 0), "net_config_changed": int(row.get("changes") or 0)}
 
 
 def store_flows(cur, account_id, target_id, result, now):

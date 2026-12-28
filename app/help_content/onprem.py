@@ -31,6 +31,7 @@ DEVICES = [
     ("net_temp_c", "Hottest temperature sensor (°C)", True), ("net_fan_fault_pct", "Fan fault", True),
     ("net_psu_fault_pct", "Power supply fault", True), ("net_sensor_fault_pct", "Other hardware alarm", True),
     ("net_log_errors", "Device error messages in the last 15 minutes", True),
+    ("net_config_changed", "Device configuration changed", True),
 ]
 CHECKS = [
     ("check_failed_pct", "Check failed (0 = ok, 100 = failed)", True), ("check_latency_ms", "Response time (ms)", True),
@@ -38,6 +39,7 @@ CHECKS = [
     ("check_cert_expiring", "Certificate expiring (50 = under 30 days, 100 = under 7 days)", True),
     ("check_cert_days_left", "Certificate days left", False),
     ("net_log_errors", "Device error messages in the last 15 minutes", True),
+    ("net_config_changed", "Device configuration changed", True),
 ]
 
 

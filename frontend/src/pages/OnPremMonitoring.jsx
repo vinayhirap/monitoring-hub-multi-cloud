@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { getLiveAccounts } from "../api/api";
-import { listTargets, listEvents, listFlows, listHosts, setHostParent, createTarget, updateTarget, deleteTarget } from "../api/onprem";
+import { listTargets, listEvents, listFlows, listScans, requestScan, listHosts, setHostParent, createTarget, updateTarget, deleteTarget } from "../api/onprem";
 import { useAuth } from "../auth/AuthContext";
 import { KINDS, targetState, formatBps, buildMap } from "../utils/onpremView";
 import OnPremSetupGuide from "./OnPremSetupGuide";
@@ -22,6 +22,60 @@ function MapNode({ node, onAdd }) {
       {!node.target && onAdd && <button type="button" className="ui-btn" onClick={() => onAdd(node)}>Add</button>}
       {node.children.length > 0 && <ul>{node.children.map(c => <MapNode key={c.key} node={c} onAdd={onAdd} />)}</ul>}
     </li>
+  );
+}
+
+function SubnetScan({ projects, targets, onAdd }) {
+  const [project, setProject] = useState("");
+  const [cidr, setCidr] = useState("");
+  const [scans, setScans] = useState([]);
+  const [error, setError] = useState("");
+  const id = Number(project || projects[0].id);
+  const scan = scans.find(s => s.aws_account_id === id);
+  const waiting = scan && (scan.status === "pending" || scan.status === "running");
+  const known = new Set(targets.filter(t => t.aws_account_id === id).map(t => t.address));
+
+  const refresh = () => listScans().then(setScans).catch(() => {});
+  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setInterval(refresh, 10000);
+    return () => clearInterval(timer);
+  }, [waiting]);
+
+  async function start(e) {
+    e.preventDefault(); setError("");
+    try { await requestScan({ aws_account_id: id, cidr }); await refresh(); }
+    catch (err) { setError(err.detail || err.message); }
+  }
+
+  return (
+    <>
+      <h2 className="ui-h2">Find devices on a subnet</h2>
+      <form className="op-pick" onSubmit={start}>
+        <select className="ui-input" aria-label="Project to scan from" value={id} onChange={e => setProject(e.target.value)}>
+          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <input className="ui-input" aria-label="Subnet" placeholder="10.20.1.0/24" required value={cidr}
+          onChange={e => setCidr(e.target.value)} />
+        <button className="ui-btn" disabled={waiting}>{waiting ? "Scanning…" : "Scan"}</button>
+      </form>
+      {error && <p className="op-error" role="alert">{error}</p>}
+      {waiting && <p>Waiting for the collector. This can take a minute or two.</p>}
+      {scan?.status === "failed" && <p className="op-error" role="alert">{scan.error}</p>}
+      {scan?.status === "done" && (scan.found.length === 0 ? <p>Nothing on {scan.cidr} answered ping.</p> : (
+        <div className="op-scroll">
+          <table className="ui-table">
+            <thead><tr><th>Address</th><th>Name</th><th></th></tr></thead>
+            <tbody>{scan.found.map(f => (
+              <tr key={f.address}><td>{f.address}</td><td>{f.name}</td>
+                <td>{known.has(f.address) ? "Monitored" : <button type="button" className="ui-btn"
+                  onClick={() => onAdd({ project: id, address: f.address, name: f.name || f.address })}>Add</button>}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -184,7 +238,7 @@ export default function OnPremMonitoring() {
                     return [
                       <tr key={t.id}>
                         <td><span className={`op-state op-${state}`}>{STATE_LABEL[state]}</span>{state === "down" && t.last_error && <small>{t.last_error}</small>}</td>
-                        <td>{t.name}{t.parent_id && <small>Through {targets.find(p => p.id === t.parent_id)?.name}</small>}{t.info && <small title={t.info}>{t.info.slice(0, 60)}</small>}</td>
+                        <td>{t.name}<small title="Use this ID for SLOs and the status page">ID {t.kind === "snmp" ? "netdevice" : "netcheck"}:{t.id}</small>{t.parent_id && <small>Through {targets.find(p => p.id === t.parent_id)?.name}</small>}{t.info && <small title={t.info}>{t.info.slice(0, 60)}</small>}</td>
                         <td>{KINDS[t.kind].label}</td>
                         <td>{t.address}{t.port ? `:${t.port}` : ""}</td>
                         <td>{t.account_name}<small>{t.site}</small></td>
@@ -265,6 +319,8 @@ export default function OnPremMonitoring() {
               </div>
             </>
           )}
+
+          {canManage && projects.length > 0 && <SubnetScan projects={projects} targets={targets} onAdd={addFromMap} />}
 
           {map.length > 0 && (
             <>

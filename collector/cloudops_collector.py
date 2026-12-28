@@ -30,7 +30,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 CONFIG_PATH = os.environ.get("CLOUDOPS_COLLECTOR_CONFIG", "/etc/cloudops-collector/config.json")
 INTERVAL = 60
 WORKERS = 20
@@ -81,6 +81,14 @@ EVENTS_PER_REPORT = 20
 SPOOL_MAX_FILES, SPOOL_MAX_BYTES, SPOOL_MAX_AGE = 3000, 200_000_000, 86400   # unsent reports kept on disk
 SPOOL_REQUESTS_PER_CYCLE = 20                                                 # the hub rate-limits each collector
 FLOWS_PER_REPORT, MAX_FLOW_KEYS = 20, 5000
+
+
+OID_ENT_NAME = "1.3.6.1.2.1.47.1.1.1.1.7"          # entPhysicalName
+OID_CISCO_SENSOR = "1.3.6.1.4.1.9.9.91.1.1.1.1"     # CISCO-ENTITY-SENSOR-MIB (Nexus and others)
+OID_CISCO_FRU_POWER = "1.3.6.1.4.1.9.9.117.1.1.2.1.2"
+OID_CISCO_FAN_TRAY = "1.3.6.1.4.1.9.9.117.1.4.1.1.1"
+OID_CISCO_CPU_MEM = "1.3.6.1.4.1.9.9.109.1.1.1.1"   # .12 used, .13 free (KB)
+OID_ARUBA_CX = "1.3.6.1.4.1.47196.4.1.1.3.11"
 
 
 class SnmpError(Exception):
@@ -222,6 +230,51 @@ def cisco_health(snmp):
             if to_int(state) != 5:                     # 5 = not present; 1 = normal
                 out["parts"].append((kind, f"{'temperature' if kind == 'sensor' else kind} {index}",
                                      to_int(state) != 1))
+    # Nexus and newer platforms leave the tables above empty and use these instead.
+    if out["temp"] is None:
+        out["temp"] = sensor_temperature(snmp, OID_CISCO_SENSOR)
+    found = {kind for kind, _, _ in out["parts"]}
+    names = None
+    if "fan" not in found:
+        for index, state in snmp.walk(OID_CISCO_FAN_TRAY).items():
+            if to_int(state) in (2, 3, 4):             # up, down, warning
+                out["parts"].append(("fan", f"fan tray {index}", to_int(state) != 2))
+    if "psu" not in found:
+        for index, state in snmp.walk(OID_CISCO_FRU_POWER).items():
+            value = to_int(state)
+            if value is None or value in (3, 4):       # switched off on purpose, or not allowed power
+                continue
+            names = snmp.walk(OID_ENT_NAME) if names is None else names
+            name = names.get(index) or f"module {index}"
+            out["parts"].append(("psu", name, value in (1, 5, 6, 7, 8, 9)))
+    used = sum(to_int(v) or 0 for v in snmp.walk(OID_CISCO_CPU_MEM + ".12").values())
+    free = sum(to_int(v) or 0 for v in snmp.walk(OID_CISCO_CPU_MEM + ".13").values())
+    if used + free:
+        out["mem_fallback"] = round(used * 100 / (used + free), 2)
+    return out
+
+
+def aruba_state(text):
+    """ArubaOS-CX reports words. True = fault, False = fine, None = nothing fitted or not recognised."""
+    word = str(text or "").strip().strip('"').lower()
+    if re.search(r"fault|fail|critical|warn|error|unpowered|emergency", word):
+        return True
+    return False if word in ("ok", "normal", "good", "min", "max") else None
+
+
+def aruba_cx_health(snmp):
+    out = {"parts": [], "temp": None}
+    for table, name_column, state_column, kind in ((".5.1.1", ".4", ".5", "fan"), (".2.1.1", ".3", ".4", "psu"),
+                                                   (".3.1.1", ".5", ".6", "sensor")):
+        names = snmp.walk(OID_ARUBA_CX + table + name_column)
+        for index, text in snmp.walk(OID_ARUBA_CX + table + state_column).items():
+            bad = aruba_state(text)
+            if bad is not None:
+                out["parts"].append((kind, str(names.get(index) or f"{kind} {index}").strip('"'), bad))
+    celsius = [n / 1000 for n in (to_int(v) for v in snmp.walk(OID_ARUBA_CX + ".3.1.1.7").values())
+               if n is not None and 0 < n < 200_000]
+    if celsius:
+        out["temp"] = round(max(celsius), 1)
     return out
 
 
@@ -265,14 +318,14 @@ def comware_health(snmp):
             "cpu": highest(snmp.walk(OID_H3C + ".6").values()), "mem": highest(snmp.walk(OID_H3C + ".8").values())}
 
 
-def sensor_temperature(snmp):
-    """Standard ENTITY-SENSOR-MIB, for devices with no vendor table."""
-    kinds = snmp.walk(OID_ENT_SENSOR + ".1")
+def sensor_temperature(snmp, table=OID_ENT_SENSOR):
+    """Standard ENTITY-SENSOR-MIB (or Cisco's copy of it): the hottest working Celsius sensor."""
+    kinds = snmp.walk(table + ".1")
     celsius = [i for i, k in kinds.items() if to_int(k) == 8]
     if not celsius:
         return None
-    scale, digits = snmp.walk(OID_ENT_SENSOR + ".2"), snmp.walk(OID_ENT_SENSOR + ".3")
-    value, status = snmp.walk(OID_ENT_SENSOR + ".4"), snmp.walk(OID_ENT_SENSOR + ".5")
+    scale, digits = snmp.walk(table + ".2"), snmp.walk(table + ".3")
+    value, status = snmp.walk(table + ".4"), snmp.walk(table + ".5")
     temps = []
     for i in celsius:
         raw = to_int(value.get(i))
@@ -284,7 +337,8 @@ def sensor_temperature(snmp):
     return round(max(temps), 1) if temps else None
 
 
-VENDORS = {9: cisco_health, 2636: juniper_health, 12356: fortinet_health, 11: hpe_health, 25506: comware_health}
+VENDORS = {9: cisco_health, 2636: juniper_health, 12356: fortinet_health, 11: hpe_health, 25506: comware_health,
+           47196: aruba_cx_health}
 
 
 def hardware_health(snmp):
@@ -298,6 +352,8 @@ def hardware_health(snmp):
                        ("net_mem_used_percent", health.get("mem"))):
         if value is not None:
             metrics[key] = value
+    if health.get("mem_fallback") is not None:
+        metrics["net_mem_fallback"] = health["mem_fallback"]
     for kind in ("fan", "psu", "sensor"):
         states = [bad for k, _, bad in health["parts"] if k == kind]
         if states:
@@ -376,6 +432,9 @@ def poll_snmp(target, profile, networks=DEFAULT_ALLOWED_NETWORKS):
             health, faults = hardware_health(snmp)
         except SnmpError:
             health, faults = {}, []                    # never lose the rest of the reading over a health table
+        fallback = health.pop("net_mem_fallback", None)      # only when the classic memory table is empty
+        if fallback is not None and "net_mem_used_percent" not in metrics:
+            metrics["net_mem_used_percent"] = fallback
         metrics.update(health)
         if faults:
             info = f"Fault: {', '.join(faults[:5])}. {info}"[:255]
@@ -578,6 +637,67 @@ class Inbox:
 INBOX = Inbox()
 
 
+def parse_ip(packet):
+    """An IPv4 / IPv6 header -> (src, dst, protocol, port), or None."""
+    try:
+        version = packet[0] >> 4
+        if version == 4:
+            start, proto = (packet[0] & 15) * 4, packet[9]
+            src, dst = socket.inet_ntoa(packet[12:16]), socket.inet_ntoa(packet[16:20])
+        elif version == 6:
+            start, proto = 40, packet[6]
+            src, dst = (socket.inet_ntop(socket.AF_INET6, packet[a:a + 16]) for a in (8, 24))
+        else:
+            return None
+        port = 0
+        if proto in (6, 17) and len(packet) >= start + 4:
+            port = min((p for p in struct.unpack_from("!HH", packet, start) if p), default=0)
+        return src, dst, proto, port
+    except (IndexError, ValueError, OSError, struct.error):
+        return None
+
+
+def parse_sflow(data):
+    """sFlow v5: sampled packet headers. Bytes are multiplied by the sampling rate, so they are estimates."""
+    out = []
+    try:
+        offset = 8 + (16 if struct.unpack_from("!I", data, 4)[0] == 2 else 4)
+        count = struct.unpack_from("!I", data, offset + 12)[0]
+        offset += 16
+        for _ in range(min(count, 64)):
+            sample, length = struct.unpack_from("!II", data, offset)
+            position, stop = offset + 8, offset + 8 + length
+            offset = stop
+            if sample not in (1, 3) or stop > len(data):      # flow samples only
+                continue
+            rate = struct.unpack_from("!I", data, position + (8 if sample == 1 else 12))[0]
+            position += 32 if sample == 1 else 44
+            records = struct.unpack_from("!I", data, position - 4)[0]
+            for _ in range(min(records, 16)):
+                kind, size = struct.unpack_from("!II", data, position)
+                body = data[position + 8:position + 8 + size]
+                position += 8 + size
+                if kind != 1 or len(body) < 16:                # raw packet header
+                    continue
+                protocol, frame_length = struct.unpack_from("!II", body)
+                header = body[16:16 + struct.unpack_from("!I", body, 12)[0]]
+                if protocol == 1:                              # Ethernet, with any VLAN tags
+                    at = 12
+                    while header[at:at + 2] in (b"\x81\x00", b"\x88\xa8"):
+                        at += 4
+                    if header[at:at + 2] not in (b"\x08\x00", b"\x86\xdd"):
+                        continue
+                    header = header[at + 2:]
+                elif protocol not in (11, 12):                 # already IPv4 / IPv6
+                    continue
+                parsed = parse_ip(header)
+                if parsed:
+                    out.append((*parsed, frame_length * max(1, rate)))
+    except (struct.error, IndexError):
+        pass
+    return out
+
+
 def parse_netflow(data, exporter, templates):
     """NetFlow v5 / v9 and IPFIX -> [(src, dst, protocol, port, bytes)]. Anything malformed is dropped."""
     out = []
@@ -585,6 +705,8 @@ def parse_netflow(data, exporter, templates):
     def service(a, b):                                  # the well-known side of a conversation
         return min((p for p in (a, b) if p), default=0)
     try:
+        if data[:4] == b"\x00\x00\x00\x05":
+            return parse_sflow(data)
         version = struct.unpack_from("!H", data)[0]
         if version == 5:
             count, sampling = struct.unpack_from("!H", data, 2)[0], struct.unpack_from("!H", data, 22)[0] & 0x3FFF
@@ -751,8 +873,9 @@ def start_listeners(config):
         jobs.append((syslog_listener, (int(listen["syslog_port"]), int(listen.get("syslog_max_severity", 4)))))
     if listen.get("trap_port"):
         jobs.append((trap_listener, (int(listen["trap_port"]), listen.get("trap_users") or [])))
-    if listen.get("netflow_port"):
-        jobs.append((netflow_listener, (int(listen["netflow_port"]),)))
+    for key in ("netflow_port", "sflow_port"):
+        if listen.get(key):
+            jobs.append((netflow_listener, (int(listen[key]),)))
 
     def guarded(job, args):
         try:
@@ -807,6 +930,23 @@ def backup_one(target, device, networks, fetch=ssh_config):
     diff = list(difflib.unified_diff(old, lines, lineterm="", n=0))[2:]
     added, removed = sum(d.startswith("+") for d in diff), sum(d.startswith("-") for d in diff)
     return f"Configuration changed: {added} lines added, {removed} removed"
+
+
+def config_diff(target_id):
+    """The last change of one saved config, as text."""
+    path = os.path.join(STATE_DIR, "configs", f"target-{int(target_id)}.cfg")
+    folder, base = os.path.split(path)
+    try:
+        older = sorted(n for n in os.listdir(folder) if n.startswith(base + "."))
+        with open(path) as fh:
+            new = fh.read().splitlines()
+    except FileNotFoundError:
+        return "No saved config for that device yet."
+    if not older:
+        return "Saved once; it has not changed since."
+    with open(os.path.join(folder, older[-1])) as fh:
+        old = fh.read().splitlines()
+    return "\n".join(difflib.unified_diff(old, new, older[-1], base, lineterm="", n=2))
 
 
 class Backups:
@@ -938,11 +1078,47 @@ def deliver(config, results):
         raise
 
 
+class Scans:
+    """Subnet scans requested on the hub. One at a time, in the background."""
+    def __init__(self):
+        self.pending, self.thread = [], None
+
+    def maybe_start(self, config):
+        if not self.pending or (self.thread and self.thread.is_alive()):
+            return
+        job = self.pending.pop(0)
+
+        def work():
+            reply = {"id": job["id"], "found": [], "error": None}
+            try:
+                for address in scan(str(job["cidr"]), config.get("allowed_networks", DEFAULT_ALLOWED_NETWORKS)):
+                    try:
+                        name = socket.gethostbyaddr(address)[0]
+                    except OSError:
+                        name = ""
+                    reply["found"].append({"address": address, "name": name})
+            except SystemExit as exc:                        # scan() explains refusals this way
+                reply["error"] = str(exc)
+            except Exception as exc:
+                reply["error"] = f"scan failed: {exc}"[:200]
+            try:
+                hub_request(config, "/api/onprem/collector/scan-result", reply, token=config["token"])
+            except Exception as exc:
+                print(f"could not send the scan result: {exc}", file=sys.stderr, flush=True)
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+
+
+SCANS = Scans()
+
+
 def load_targets(config):
     """The hub's list, or the last one it gave while the hub is unreachable."""
     cache = os.path.join(STATE_DIR, "targets.json")
     try:
-        targets = hub_request(config, "/api/onprem/collector/targets", token=config["token"])["targets"]
+        reply = hub_request(config, "/api/onprem/collector/targets", token=config["token"])
+        targets = reply["targets"]
+        SCANS.pending.extend(reply.get("scans") or [])
     except urllib.error.HTTPError as exc:
         if exc.code < 500 and exc.code != 429:           # revoked or refused: do not carry on from the cache
             raise
@@ -1010,6 +1186,7 @@ def cycle(config, send=True):
         results = list(pool.map(poll, targets))
     if send:
         BACKUPS.maybe_start(targets, config)
+        SCANS.maybe_start(config)
         for result in results:
             events, flows = INBOX.drain(result["id"]), FLOWS.drain(result["id"])
             if events:
@@ -1027,8 +1204,16 @@ def main():
     parser.add_argument("--insecure-dev", action="store_true", help="allow http:// (test systems only)")
     parser.add_argument("--test", action="store_true", help="poll once and print; send nothing")
     parser.add_argument("--scan", metavar="SUBNET", help="list addresses that answer ping, then exit")
+    parser.add_argument("--config-diff", metavar="ADDRESS", help="show the last config change of a device")
     args = parser.parse_args()
     config = load_config()
+    if args.config_diff:
+        matches = [t for t in load_targets(config) if t["address"] == args.config_diff]
+        if not matches:
+            sys.exit("No monitored device has that address")
+        for target in matches:
+            print(config_diff(target["id"]))
+        return
     if args.scan:
         found = scan(args.scan, config.get("allowed_networks", DEFAULT_ALLOWED_NETWORKS))
         for address in found:
@@ -1055,7 +1240,8 @@ def main():
         try:
             config = load_config()                     # credential edits apply without a restart
             results = cycle(config)
-            print(f"reported {len(results)} targets, {sum(not r['ok'] for r in results)} failing", flush=True)
+            print(f"reported {len(results)} targets, {sum(not r['ok'] for r in results)} failing, "
+                  f"in {time.time() - started:.0f}s (cycle is {INTERVAL}s)", flush=True)
         except Exception as exc:
             print(f"cycle failed: {exc}", file=sys.stderr, flush=True)
         time.sleep(max(5, INTERVAL - (time.time() - started)))

@@ -258,6 +258,13 @@ def is_suppressed_sql(a="a"):
     )
 
 
+def parent_down_sql(a="a"):
+    """Silenced only because the on-prem parent device is down: nobody is paged, but the thing IS unreachable,
+    so uptime (status page, SLO) must still count it. Maintenance silencing does not match."""
+    return (f"({a}.silenced_reason LIKE 'Parent device down:%' "
+            f"OR {a}.silenced_reason LIKE 'Already open when parent went down:%')")
+
+
 def state_sql(a="a", r="r", acc="acc"):
     """SQL CASE producing the derived, mutually-exclusive alert state."""
     return (

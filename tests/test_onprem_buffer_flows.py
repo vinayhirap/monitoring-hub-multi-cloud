@@ -124,7 +124,7 @@ def test_hub_checks_flow_fields_and_counts_errors(onprem):
     cur = _Cursor()
     onprem.store_flows(cur, 1, 2, {"flows": [["10.0.0.1", "10.0.0.2", 6, 443, 10], ["<b>", "x", 6, 1, 1], [1]]}, None)
     assert len(cur.rows) == 1
-    assert onprem.log_error_samples(_Cursor(), 2) == {"net_log_errors": 2}
+    assert onprem.log_error_samples(_Cursor(), 2) == {"net_log_errors": 2, "net_config_changed": 0}
 
 
 def test_a_server_behind_a_down_switch_is_silenced():

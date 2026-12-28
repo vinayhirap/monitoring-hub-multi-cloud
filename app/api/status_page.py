@@ -237,7 +237,7 @@ def _component_status(cursor, resource_ids: list, account_id: int = None) -> str
         SELECT DISTINCT UPPER(a.severity) AS severity
         {alert_rules.alert_base_from()}
         WHERE a.resource_id IN ({placeholders}){acct_sql}
-          AND {alert_rules.firing_where()}
+          AND ({alert_rules.firing_where()} OR (a.status = 'active' AND {alert_rules.parent_down_sql()}))
           AND {alert_rules.base_where()}
     """, tuple(params))
     severities = {row["severity"] for row in cursor.fetchall()}
@@ -306,7 +306,8 @@ def _build_public_status_page() -> dict:
                     WHERE a.aws_account_id = %s
                       AND a.resource_id IN ({placeholders})
                       AND a.metric_name != 'multivariate_anomaly'
-                      AND a.silenced = 0
+                      AND (a.silenced = 0 OR a.silenced_reason LIKE 'Parent device down:%%'
+                           OR a.silenced_reason LIKE 'Already open when parent went down:%%')
                       AND (a.status = 'active' OR a.resolved_at >= %s)
                       AND COALESCE(a.resolution_reason, '') NOT IN
                           ('duplicate', 'placeholder_threshold', 'threshold_disabled',

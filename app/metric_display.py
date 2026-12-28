@@ -167,7 +167,7 @@ def service_for_display(service):
 # On-prem metric names are internal; these are what people read. "name__port" adds the port or mount.
 ONPREM_TITLES = {
     "net_unreachable_pct": "Device down", "net_cpu_percent": "CPU used", "net_mem_used_percent": "Memory used",
-    "net_uptime_seconds": "Uptime", "net_temp_c": "Temperature (°C)", "net_log_errors": "Device error messages (15 min)", "net_fan_fault_pct": "Fan fault",
+    "net_uptime_seconds": "Uptime", "net_temp_c": "Temperature (°C)", "net_log_errors": "Device error messages (15 min)", "net_config_changed": "Configuration changed", "net_fan_fault_pct": "Fan fault",
     "net_psu_fault_pct": "Power supply fault", "net_sensor_fault_pct": "Hardware sensor alarm", "net_if_down_pct": "Port down", "net_if_in_util_pct": "Inbound use of port speed",
     "net_if_out_util_pct": "Outbound use of port speed", "net_if_errors_per_min": "Errors per minute",
     "net_if_in_bps": "Traffic in", "net_if_out_bps": "Traffic out", "check_failed_pct": "Check failed",
