@@ -32,20 +32,37 @@ PARENT_DOWN = "Parent device down: "
 PARENT_OPEN = "Already open when parent went down: "
 
 
-def parent_silenced(targets) -> dict:
+def parent_silenced(targets, hosts=()) -> dict:
     """{(account_id, resource_id): reason} for every target with a parent, grandparent, ... that is down."""
     by_id = {t["id"]: t for t in targets}
     out = {}
-    for t in targets:
-        seen, node = {t["id"]}, by_id.get(t["parent_id"])
+
+    def check(key, parent_id, seen):
+        node = by_id.get(parent_id)
         while node and node["id"] not in seen:
             if node["enabled"] and node["last_ok"] == 0:
-                rtype = "netdevice" if t["kind"] == "snmp" else "netcheck"
-                out[(t["aws_account_id"], f"{rtype}:{t['id']}")] = f"{PARENT_DOWN}{node['name']}"[:450]
-                break
+                out[key] = f"{PARENT_DOWN}{node['name']}"[:450]
+                return
             seen.add(node["id"])
             node = by_id.get(node["parent_id"])
+
+    for t in targets:
+        rtype = "netdevice" if t["kind"] == "snmp" else "netcheck"
+        check((t["aws_account_id"], f"{rtype}:{t['id']}"), t["parent_id"], {t["id"]})
+    for h in hosts:
+        check((h["aws_account_id"], h["resource_id"]), h["onprem_parent_id"], set())
     return out
+
+
+def _onprem_hosts(cursor) -> list:
+    try:
+        cursor.execute("SELECT aws_account_id, resource_id, onprem_parent_id FROM host_agents "
+                       "WHERE onprem_parent_id IS NOT NULL AND status = 'active' AND resource_id IS NOT NULL")
+    except Exception as e:
+        if getattr(e, "errno", None) in (1054, 1146):
+            return []
+        raise
+    return cursor.fetchall()
 
 
 def _onprem_targets(cursor) -> list:
@@ -133,7 +150,7 @@ def active_silenced_map(cursor) -> dict:
         for rid in affected:
             out.setdefault((window["aws_account_id"], rid),
                            f"Maintenance window: {window['reason']}"[:500])
-    for key, reason in parent_silenced(_onprem_targets(cursor)).items():
+    for key, reason in parent_silenced(_onprem_targets(cursor), _onprem_hosts(cursor)).items():
         out.setdefault(key, reason)
     return out
 

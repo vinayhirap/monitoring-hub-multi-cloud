@@ -161,6 +161,7 @@ DEFAULT_THRESHOLDS = {
     'net_mem_used_percent': (80, 90, '>'),
     'net_if_down_pct': (50, 90, '>'),
     'net_temp_c': (75, 85, '>'),
+    'net_log_errors': (0, 9, '>'),
     'net_fan_fault_pct': (50, 90, '>'),
     'net_psu_fault_pct': (50, 90, '>'),
     'net_sensor_fault_pct': (50, 90, '>'),

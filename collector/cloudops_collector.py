@@ -11,6 +11,7 @@ SNMP credentials live only in the config file. Needs Python 3.8+, net-snmp (snmp
 import argparse
 import collections
 import difflib
+import gzip
 import ipaddress
 import json
 import os
@@ -18,6 +19,7 @@ import platform
 import re
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -28,7 +30,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 CONFIG_PATH = os.environ.get("CLOUDOPS_COLLECTOR_CONFIG", "/etc/cloudops-collector/config.json")
 INTERVAL = 60
 WORKERS = 20
@@ -76,6 +78,9 @@ MAX_SCAN = 1024
 STATE_DIR = os.environ.get("CLOUDOPS_COLLECTOR_STATE", "/var/lib/cloudops-collector")
 BACKUP_KEY = "/etc/cloudops-collector/backup_key"
 EVENTS_PER_REPORT = 20
+SPOOL_MAX_FILES, SPOOL_MAX_BYTES, SPOOL_MAX_AGE = 3000, 200_000_000, 86400   # unsent reports kept on disk
+SPOOL_REQUESTS_PER_CYCLE = 20                                                 # the hub rate-limits each collector
+FLOWS_PER_REPORT, MAX_FLOW_KEYS = 20, 5000
 
 
 class SnmpError(Exception):
@@ -573,6 +578,106 @@ class Inbox:
 INBOX = Inbox()
 
 
+def parse_netflow(data, exporter, templates):
+    """NetFlow v5 / v9 and IPFIX -> [(src, dst, protocol, port, bytes)]. Anything malformed is dropped."""
+    out = []
+
+    def service(a, b):                                  # the well-known side of a conversation
+        return min((p for p in (a, b) if p), default=0)
+    try:
+        version = struct.unpack_from("!H", data)[0]
+        if version == 5:
+            count, sampling = struct.unpack_from("!H", data, 2)[0], struct.unpack_from("!H", data, 22)[0] & 0x3FFF
+            for offset in range(24, 24 + min(count, 30) * 48, 48):
+                src, dst = data[offset:offset + 4], data[offset + 4:offset + 8]
+                octets = struct.unpack_from("!I", data, offset + 20)[0]
+                sport, dport = struct.unpack_from("!HH", data, offset + 32)
+                out.append((socket.inet_ntoa(src), socket.inet_ntoa(dst), data[offset + 38],
+                            service(sport, dport), octets * max(1, sampling)))
+            return out
+        if version not in (9, 10):
+            return out
+        offset, end = (20, len(data)) if version == 9 else (16, min(len(data), struct.unpack_from("!H", data, 2)[0]))
+        domain = struct.unpack_from("!I", data, 16 if version == 9 else 12)[0]
+        template_set = 0 if version == 9 else 2
+        while offset + 4 <= end:
+            set_id, length = struct.unpack_from("!HH", data, offset)
+            if length < 4 or offset + length > end:
+                break
+            position, stop = offset + 4, offset + length
+            if set_id == template_set:
+                while position + 4 <= stop:
+                    template_id, fields = struct.unpack_from("!HH", data, position)
+                    position += 4
+                    if template_id < 256 or not 0 < fields <= 128:
+                        break
+                    spec, usable = [], True
+                    for _ in range(fields):
+                        kind, size = struct.unpack_from("!HH", data, position)
+                        position += 4
+                        if version == 10 and kind & 0x8000:     # vendor field: skip its enterprise number
+                            position += 4
+                            kind = -1
+                        usable = usable and size != 65535       # variable length is not supported
+                        spec.append((kind, size))
+                    if usable and len(templates) < 1000:
+                        templates[(exporter, domain, template_id)] = spec
+            elif set_id >= 256:
+                spec = templates.get((exporter, domain, set_id))
+                width = sum(size for _, size in spec) if spec else 0
+                while width and position + width <= stop:
+                    record, at = {}, position
+                    for kind, size in spec:
+                        record[kind] = data[at:at + size]
+                        at += size
+                    position += width
+                    number = lambda k: int.from_bytes(record.get(k, b""), "big")
+                    src, dst = record.get(8) or record.get(27), record.get(12) or record.get(28)
+                    if not src or not dst:
+                        continue
+                    family = socket.AF_INET if len(src) == 4 else socket.AF_INET6
+                    out.append((socket.inet_ntop(family, src), socket.inet_ntop(family, dst), number(4),
+                                service(number(7), number(11)), number(1) or number(85)))
+            offset += length
+    except (struct.error, ValueError, OSError, IndexError):
+        pass
+    return out
+
+
+class Flows:
+    """Bytes per conversation since the last report, per monitored exporter."""
+    def __init__(self):
+        self.lock, self.totals = threading.Lock(), {}
+
+    def add(self, target_id, records):
+        with self.lock:
+            table = self.totals.setdefault(target_id, {})
+            for src, dst, proto, port, octets in records:
+                key = (src, dst, proto, port)
+                if key in table or len(table) < MAX_FLOW_KEYS:
+                    table[key] = table.get(key, 0) + octets
+
+    def drain(self, target_id):
+        with self.lock:
+            table = self.totals.pop(target_id, {})
+        top = sorted(table.items(), key=lambda item: -item[1])[:FLOWS_PER_REPORT]
+        return [[*key, octets] for key, octets in top]
+
+
+FLOWS = Flows()
+
+
+def netflow_listener(port):
+    templates = {}
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("0.0.0.0", port))
+        while True:
+            data, sender = sock.recvfrom(9000)
+            target_id = INBOX.sources.get(sender[0])
+            if target_id is not None:
+                FLOWS.add(target_id, parse_netflow(data, sender[0], templates))
+
+
 def parse_syslog(data):
     """-> (severity 0..7, text). A message without a priority counts as a warning."""
     text = data.decode("utf-8", "replace").strip("\x00\r\n ")
@@ -602,19 +707,40 @@ def syslog_listener(port, max_severity):
                 INBOX.received(sender[0], "syslog", severity, text)
 
 
-def trap_listener(port):
-    """SNMP v1/v2c traps, decoded by net-snmp's snmptrapd. The sender check above is the filter."""
+def trap_config(users):
+    """snmptrapd settings. v1/v2c are accepted from monitored devices; v3 needs the sender's engine id and keys."""
+    lines = ["disableAuthorization yes"]
+    for user in users:
+        values = [str(user.get(k) or "") for k in ("engine_id", "username", "auth_password", "priv_password")]
+        engine, name, auth, priv = values
+        if (not re.fullmatch(r"0x[0-9A-Fa-f]{10,64}", engine) or not re.fullmatch(r"[\w.-]{1,32}", name)
+                or any(len(p) < 8 or re.search(r'["\\\s]', p) for p in (auth, priv))):
+            print(f"trap user {name or '?'} skipped: check engine_id (0x...), username and the two passwords "
+                  "(8+ characters, no spaces or quotes)", file=sys.stderr, flush=True)
+            continue
+        lines.append(f"createUser -e {engine} {name} {user.get('auth_protocol', 'SHA')} {auth} "
+                     f"{user.get('priv_protocol', 'AES')} {priv}")
+        lines.append(f"authUser log {name} priv")
+    return "\n".join(lines) + "\n"
+
+
+def trap_severity(text):
+    return 3 if re.search(r"\.1\.3\.6\.1\.6\.3\.1\.1\.5\.3(?!\d)", text) else 4     # linkDown is an error
+
+
+def trap_listener(port, users=()):
+    """SNMP traps, decoded by net-snmp's snmptrapd. The sender check above is the filter."""
     conf = tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False)
-    conf.write("disableAuthorization yes\n")
+    conf.write(trap_config(users))
     conf.close()
     process = subprocess.Popen(
         ["snmptrapd", "-f", "-C", "-c", conf.name, "-Lo", "-On", "-F", "TRAP|%b|%v\n", f"udp:{port}"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace",
-        env=dict(os.environ, MIBS=""))
+        env=dict(os.environ, MIBS="", SNMP_PERSISTENT_DIR=os.path.join(STATE_DIR, "snmp")))
     for line in process.stdout:
         trap = parse_trap(line)
         if trap:
-            INBOX.received(trap[0], "trap", 4, trap[1])
+            INBOX.received(trap[0], "trap", trap_severity(trap[1]), trap[1])
     print(f"snmptrapd stopped (is port {port} free?)", file=sys.stderr, flush=True)
 
 
@@ -624,7 +750,9 @@ def start_listeners(config):
     if listen.get("syslog_port"):
         jobs.append((syslog_listener, (int(listen["syslog_port"]), int(listen.get("syslog_max_severity", 4)))))
     if listen.get("trap_port"):
-        jobs.append((trap_listener, (int(listen["trap_port"]),)))
+        jobs.append((trap_listener, (int(listen["trap_port"]), listen.get("trap_users") or [])))
+    if listen.get("netflow_port"):
+        jobs.append((netflow_listener, (int(listen["netflow_port"]),)))
 
     def guarded(job, args):
         try:
@@ -738,6 +866,102 @@ def batches(results, limit=MAX_REPORT_BYTES):
         yield batch
 
 
+# ── nothing is lost while the hub is unreachable ──
+
+def spool_dir():
+    return os.path.join(STATE_DIR, "spool")
+
+
+def spool_files():
+    try:
+        return sorted(os.path.join(spool_dir(), n) for n in os.listdir(spool_dir()) if n.endswith(".json.gz"))
+    except FileNotFoundError:
+        return []
+
+
+def write_private(path, value, opener=open):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    os.close(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+    with opener(path + ".tmp", "wt") as fh:
+        json.dump(value, fh)
+    os.replace(path + ".tmp", path)                      # never a half-written file
+
+
+def spool_save(results):
+    write_private(os.path.join(spool_dir(), f"{time.time_ns()}.json.gz"), results, gzip.open)
+    files = spool_files()
+    size = sum(os.path.getsize(f) for f in files)
+    while files and (len(files) > SPOOL_MAX_FILES or size > SPOOL_MAX_BYTES):
+        oldest = files.pop(0)
+        size -= os.path.getsize(oldest)
+        os.remove(oldest)
+
+
+def send_results(config, results):
+    """The hub gets each reading's age, not a clock time, so a wrong clock here cannot confuse it."""
+    now = time.time()
+    fresh = [{**{k: v for k, v in r.items() if k != "at"}, "age": max(0, int(now - r.get("at", now)))}
+             for r in results if now - r.get("at", now) < SPOOL_MAX_AGE]
+    requests = 0
+    for batch in batches(fresh):
+        requests += 1
+        try:
+            hub_request(config, "/api/onprem/collector/report", {"results": batch}, token=config["token"])
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (400, 413, 422):          # the hub will never take these: do not retry forever
+                raise
+            print(f"hub refused a report (HTTP {exc.code}); dropped", file=sys.stderr, flush=True)
+    return requests
+
+
+def deliver(config, results):
+    """Oldest first. Whatever cannot be sent is kept on disk for the next cycle."""
+    try:
+        used = 0
+        for path in spool_files():
+            if used >= SPOOL_REQUESTS_PER_CYCLE:
+                break
+            try:
+                with gzip.open(path, "rt") as fh:
+                    old = json.load(fh)
+            except (ValueError, EOFError, gzip.BadGzipFile):
+                old = []                                 # damaged file
+            used += send_results(config, old)
+            os.remove(path)
+        send_results(config, results)
+    except Exception:
+        try:
+            spool_save(results)
+        except OSError as exc:                           # no writable state folder: keep at least the messages
+            print(f"cannot keep unsent readings: {exc}", file=sys.stderr, flush=True)
+            INBOX.requeue(results)
+        raise
+
+
+def load_targets(config):
+    """The hub's list, or the last one it gave while the hub is unreachable."""
+    cache = os.path.join(STATE_DIR, "targets.json")
+    try:
+        targets = hub_request(config, "/api/onprem/collector/targets", token=config["token"])["targets"]
+    except urllib.error.HTTPError as exc:
+        if exc.code < 500 and exc.code != 429:           # revoked or refused: do not carry on from the cache
+            raise
+        error = exc
+    except (OSError, ValueError) as exc:
+        error = exc
+    else:
+        try:
+            write_private(cache, targets)
+        except OSError:
+            pass
+        return targets
+    try:
+        with open(cache) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        raise error
+
+
 def require_https(url, insecure):
     if not url.startswith("https://") and not insecure:
         sys.exit("The hub URL must start with https:// (use --insecure-dev only on a test system)")
@@ -774,22 +998,25 @@ def enroll(config, hub, key, insecure):
 
 
 def cycle(config, send=True):
-    targets = hub_request(config, "/api/onprem/collector/targets", token=config["token"])["targets"]
+    targets = load_targets(config)
     INBOX.set_sources(targets)
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        results = list(pool.map(lambda t: run_target(t, config), targets))
+    workers = max(WORKERS, min(128, len(targets) // 4))        # a big site with dead devices still fits a cycle
+
+    def poll(target):
+        result = run_target(target, config)
+        result["at"] = int(time.time())
+        return result
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(poll, targets))
     if send:
         BACKUPS.maybe_start(targets, config)
         for result in results:
-            events = INBOX.drain(result["id"])
+            events, flows = INBOX.drain(result["id"]), FLOWS.drain(result["id"])
             if events:
                 result["events"] = events
-        try:
-            for batch in batches(results):
-                hub_request(config, "/api/onprem/collector/report", {"results": batch}, token=config["token"])
-        except Exception:
-            INBOX.requeue(results)
-            raise
+            if flows:
+                result["flows"] = flows
+        deliver(config, results)
     return results
 
 

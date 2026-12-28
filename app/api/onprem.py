@@ -7,11 +7,12 @@ Two audiences:
 Readings go into the ordinary resources / metrics / metric_history tables, so charts, thresholds, alerts and
 notifications treat them like any other resource. SNMP credentials never reach this server.
 """
+import ipaddress
 import json
 import logging
 import math
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -266,6 +267,65 @@ def list_events(current_user: dict = Depends(require_permission("hostagents.view
     return _run(work)
 
 
+@router.get("/flows")
+def list_flows(current_user: dict = Depends(require_permission("hostagents.view"))):
+    """The busiest conversations of the last hour."""
+    _require_enabled()
+    accessible = get_accessible_account_ids(current_user)
+
+    def work(cur):
+        where, params = "", []
+        if accessible is not None:
+            if not accessible:
+                return []
+            where = f"AND f.aws_account_id IN ({','.join(['%s'] * len(accessible))}) "
+            params = list(accessible)
+        cur.execute("SELECT f.aws_account_id, t.name, f.src, f.dst, f.protocol, f.port, SUM(f.bytes) AS bytes "
+                    "FROM onprem_flows f JOIN onprem_targets t ON t.id = f.target_id "
+                    "WHERE f.received_at >= UTC_TIMESTAMP() - INTERVAL 1 HOUR " + where +
+                    "GROUP BY f.aws_account_id, t.id, t.name, f.src, f.dst, f.protocol, f.port "
+                    "ORDER BY bytes DESC LIMIT 20", tuple(params))
+        return [dict(r, bytes=int(r["bytes"])) for r in cur.fetchall()]
+    return _run(work)
+
+
+class ParentBody(BaseModel):
+    parent_id: Optional[int] = Field(default=None, ge=1)
+
+
+@router.get("/hosts")
+def list_hosts(current_user: dict = Depends(require_permission("hostagents.view"))):
+    """Host Agent servers of on-prem projects (collectors excluded), with the device each sits behind."""
+    _require_enabled()
+    accessible = get_accessible_account_ids(current_user)
+
+    def work(cur):
+        cur.execute("SELECT h.id, h.aws_account_id, h.hostname, h.onprem_parent_id AS parent_id, a.account_name "
+                    "FROM host_agents h JOIN aws_accounts a ON a.id = h.aws_account_id AND a.provider = 'onprem' "
+                    "AND a.status = 'active' WHERE h.status = 'active' AND h.hostname NOT LIKE 'collector-%' "
+                    "ORDER BY a.account_name, h.hostname")
+        return [r for r in cur.fetchall() if accessible is None or r["aws_account_id"] in accessible]
+    return _run(work)
+
+
+@router.put("/hosts/{host_id}/parent")
+def set_host_parent(host_id: int, body: ParentBody,
+                    current_user: dict = Depends(require_permission("hostagents.manage"))):
+    _require_enabled()
+
+    def work(cur):
+        cur.execute("SELECT h.aws_account_id FROM host_agents h JOIN aws_accounts a ON a.id = h.aws_account_id "
+                    "AND a.provider = 'onprem' WHERE h.id = %s", (host_id,))
+        host = cur.fetchone()
+        if not host:
+            raise HTTPException(404, "Not found")
+        _check_scope(current_user, host["aws_account_id"])
+        check_parent(cur, host["aws_account_id"], None, body.parent_id)
+        cur.execute("UPDATE host_agents SET onprem_parent_id = %s WHERE id = %s", (body.parent_id, host_id))
+        return {"status": "saved"}
+    return _run(work, commit=True)
+
+
 def _register_alerting(account_id, resource_type):
     """Selects the default metrics and creates their thresholds. Additive: never re-enables what a user turned off."""
     try:
@@ -360,6 +420,8 @@ def delete_target(target_id: int, current_user: dict = Depends(require_permissio
         remove_resource(cur, old["aws_account_id"], kind, f"{kind}:{target_id}")
         cur.execute("UPDATE onprem_targets SET parent_id = NULL WHERE parent_id = %s", (target_id,))
         cur.execute("DELETE FROM onprem_events WHERE target_id = %s", (target_id,))
+        cur.execute("DELETE FROM onprem_flows WHERE target_id = %s", (target_id,))
+        cur.execute("UPDATE host_agents SET onprem_parent_id = NULL WHERE onprem_parent_id = %s", (target_id,))
         cur.execute("DELETE FROM onprem_targets WHERE id = %s", (target_id,))
         return {"status": "deleted"}
     return _run(work, commit=True)
@@ -425,6 +487,65 @@ def store_events(cur, account_id, target_id, result, now):
                 (target_id,))
 
 
+LIVE_SECONDS, BACKFILL_SECONDS = 180, 86400
+LOG_ERROR_WINDOW_MINUTES = 15
+
+
+def reading_age(result) -> int:
+    """Seconds since the collector took this reading (it computes this on its own clock). 0 = just now."""
+    age = result.get("age")
+    return int(age) if isinstance(age, (int, float)) and not isinstance(age, bool) and 0 < age < 10**9 else 0
+
+
+def log_error_samples(cur, target_id) -> dict:
+    """Error messages from the device in the last few minutes, so they can raise an alert. Empty for a
+    device that has never sent anything."""
+    cur.execute("SELECT COUNT(*) AS total, SUM(severity <= 3 AND received_at >= UTC_TIMESTAMP() - INTERVAL %s MINUTE) "
+                "AS errors FROM onprem_events WHERE target_id = %s", (LOG_ERROR_WINDOW_MINUTES, target_id))
+    row = cur.fetchone() or {}
+    return {"net_log_errors": int(row.get("errors") or 0)} if row.get("total") else {}
+
+
+def store_flows(cur, account_id, target_id, result, now):
+    """Top conversations from NetFlow / IPFIX, kept for a day."""
+    raw = result.get("flows")
+    if not isinstance(raw, list):
+        return
+    rows = []
+    for item in raw[:20]:
+        try:
+            src, dst, proto, port, octets = item
+            rows.append((account_id, target_id, now, str(ipaddress.ip_address(src)), str(ipaddress.ip_address(dst)),
+                         max(0, min(255, int(proto))), max(0, min(65535, int(port))),
+                         max(0, min(10**15, int(octets)))))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    if not rows:
+        return
+    cur.executemany("INSERT INTO onprem_flows (aws_account_id, target_id, received_at, src, dst, protocol, port, bytes) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", rows)
+    cur.execute("DELETE FROM onprem_flows WHERE target_id = %s AND received_at < UTC_TIMESTAMP() - INTERVAL 1 DAY",
+                (target_id,))
+
+
+def store_history(cur, account_id, target, result, taken):
+    """A late reading, kept while the hub was unreachable: it fills the charts but never changes the current
+    state or raises alerts."""
+    try:
+        previous = json.loads(target.get("ports_json") or "[]")
+    except ValueError:
+        previous = []
+    samples, _ = derive_samples(target["kind"], result, previous)
+    kind = RESOURCE_TYPE[target["kind"]]
+    cur.execute("SELECT id FROM resources WHERE aws_account_id = %s AND resource_type = %s AND resource_id = %s",
+                (account_id, kind, f"{kind}:{target['id']}"))
+    found = cur.fetchone()
+    if found:
+        cur.executemany("INSERT IGNORE INTO metric_history (resource_id, metric_name, metric_value, metric_timestamp) "
+                        "VALUES (%s, %s, %s, %s)",
+                        [(found["id"], name, round(value, 4), taken) for name, value in sorted(samples.items())])
+
+
 def store_result(cur, account_id, target, result, now, resolved=None):
     """Returns (resource_type, series names) so the caller can register per-port thresholds after commit."""
     try:
@@ -432,6 +553,7 @@ def store_result(cur, account_id, target, result, now, resolved=None):
     except ValueError:
         previous = []
     samples, ports = derive_samples(target["kind"], result, previous)
+    samples.update(log_error_samples(cur, target["id"]))
     kind = RESOURCE_TYPE[target["kind"]]
     resource_id = f"{kind}:{target['id']}"
     cur.execute("INSERT INTO resources (aws_account_id, resource_type, resource_id, name, tags, instance_state, "
@@ -488,9 +610,17 @@ def process_report(agent, results):
             target = targets.get(result.get("id")) if isinstance(result, dict) else None
             if not target:                       # another project's id, or deleted since the collector asked
                 continue
-            kind, names = store_result(cur, account_id, target, result, now, resolved)
-            store_events(cur, account_id, target["id"], result, now)
-            series.setdefault(kind, set()).update(names)
+            age = reading_age(result)
+            if age > BACKFILL_SECONDS:
+                continue
+            taken = now - timedelta(seconds=age)
+            store_events(cur, account_id, target["id"], result, taken)      # before the error count below
+            store_flows(cur, account_id, target["id"], result, taken)
+            if age > LIVE_SECONDS:
+                store_history(cur, account_id, target, result, taken)
+            else:
+                kind, names = store_result(cur, account_id, target, result, now, resolved)
+                series.setdefault(kind, set()).update(names)
             accepted += 1
         _touch(cur, agent)
         return accepted

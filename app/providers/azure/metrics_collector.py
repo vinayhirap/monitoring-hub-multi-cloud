@@ -515,7 +515,10 @@ def collect_all_azure_accounts(categories=None, only_metric_names=None, window_s
             continue
         totals["pushed"] += r["pushed"]
         if r["pushed"]:
-            _mark_synced(account["id"])
+            try:                                    # a failed timestamp update must not stop the other accounts
+                _mark_synced(account["id"])
+            except Exception as e:
+                logger.warning(f"[azure collector] account={account['id']} could not record the sync time: {e}")
         if r["errors"]:
             totals["errors"].append({"account_id": account["id"], "errors": r["errors"]})
             for e in r["errors"]:

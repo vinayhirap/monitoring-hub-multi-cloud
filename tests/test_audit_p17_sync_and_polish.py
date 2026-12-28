@@ -400,7 +400,7 @@ def test_event_driven_metrics_are_flagged_and_continuous_ones_are_not(service, m
 
 
 def test_chart_card_passes_the_sparse_flag_and_has_an_idle_style():
-    assert "!!meta?.sparse" in _t("components/MetricChartCard.jsx") and "no recent activity" in _t("components/MetricChartCard.jsx")
+    assert "!!meta?.sparse" in _t("components/MetricChartCard.jsx") and "up to date" in _t("components/MetricChartCard.jsx")
     assert ".mc-f-idle" in _t("components/MetricChartCard.css")
 
 

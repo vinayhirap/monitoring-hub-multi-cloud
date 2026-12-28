@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { getLiveAccounts } from "../api/api";
-import { listTargets, listEvents, createTarget, updateTarget, deleteTarget } from "../api/onprem";
+import { listTargets, listEvents, listFlows, listHosts, setHostParent, createTarget, updateTarget, deleteTarget } from "../api/onprem";
 import { useAuth } from "../auth/AuthContext";
 import { KINDS, targetState, formatBps, buildMap } from "../utils/onpremView";
 import OnPremSetupGuide from "./OnPremSetupGuide";
@@ -9,6 +9,9 @@ import "./OnPremMonitoring.css";
 
 const EMPTY = { id: null, aws_account_id: "", kind: "snmp", name: "", address: "", port: "", credential_profile: "default", enabled: true, parent_id: "" };
 const STATE_LABEL = { up: "Up", down: "Down", stale: "No recent data", waiting: "Waiting for collector", off: "Paused" };
+
+const PROTOCOLS = { 1: "ICMP", 6: "TCP", 17: "UDP" };
+const formatBytes = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} KB`;
 
 function MapNode({ node, onAdd }) {
   const state = node.target ? targetState(node.target) : null;
@@ -28,6 +31,8 @@ export default function OnPremMonitoring() {
   const [projects, setProjects] = useState([]);
   const [targets, setTargets] = useState([]);
   const [events, setEvents] = useState([]);
+  const [flows, setFlows] = useState([]);
+  const [hosts, setHosts] = useState([]);
   const [filter, setFilter] = useState("");
   const [form, setForm] = useState(null);
   const [openPorts, setOpenPorts] = useState(null);
@@ -42,7 +47,9 @@ export default function OnPremMonitoring() {
       const seen = new Map(accounts.filter(a => a.provider === "onprem").map(a => [a.id, a.account_name]));
       setProjects([...seen].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)));
       setTargets(rows); setLoadError("");
-      listEvents().then(setEvents).catch(() => setEvents([]));   // the rest of the page works without it
+      listEvents().then(setEvents).catch(() => setEvents([]));
+      listFlows().then(setFlows).catch(() => setFlows([]));
+      listHosts().then(setHosts).catch(() => setHosts([]));   // the rest of the page works without it
     } catch (e) {
       if (e?.status === 404) setOff(true); else setLoadError(e.detail || e.message);
     } finally {
@@ -83,6 +90,15 @@ export default function OnPremMonitoring() {
 
   const map = buildMap(shown);
   const shownEvents = events.filter(e => shown.some(t => t.aws_account_id === e.aws_account_id));
+  const shownFlows = flows.filter(f => shown.some(t => t.aws_account_id === f.aws_account_id));
+  const shownHosts = hosts.filter(h => shown.some(t => t.aws_account_id === h.aws_account_id));
+  const changeParent = async (host, value) => {
+    try {
+      await setHostParent(host.id, value ? Number(value) : null);
+      setError("");
+      await load();
+    } catch (e) { setError(e.detail || e.message); }
+  };
   // Opens the form pre-filled. A ping check by default: a reported address is not proof it may get the SNMP login.
   const addFromMap = n => {
     setError("");
@@ -197,6 +213,42 @@ export default function OnPremMonitoring() {
                 </tbody>
               </table>
             </div>
+          )}
+
+          {shownHosts.length > 0 && (
+            <>
+              <h2 className="ui-h2">Servers with the Host Agent</h2>
+              <div className="op-scroll">
+                <table className="ui-table">
+                  <thead><tr><th>Server</th><th>Project</th><th>Connected through</th></tr></thead>
+                  <tbody>{shownHosts.map(h => (
+                    <tr key={h.id}><td>{h.hostname}</td><td>{h.account_name}</td>
+                      <td><select className="ui-input" aria-label={`${h.hostname} is connected through`} disabled={!canManage}
+                                  value={h.parent_id ?? ""} onChange={e => changeParent(h, e.target.value)}>
+                        <option value="">Nothing</option>
+                        {targets.filter(t => t.aws_account_id === h.aws_account_id)
+                          .map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select></td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {shownFlows.length > 0 && (
+            <>
+              <h2 className="ui-h2">Top traffic (last hour)</h2>
+              <div className="op-scroll">
+                <table className="ui-table">
+                  <thead><tr><th>Seen by</th><th>From</th><th>To</th><th>Protocol / port</th><th>Data</th></tr></thead>
+                  <tbody>{shownFlows.map(f => (
+                    <tr key={`${f.name}-${f.src}-${f.dst}-${f.protocol}-${f.port}`}><td>{f.name}</td><td>{f.src}</td>
+                      <td>{f.dst}</td><td>{PROTOCOLS[f.protocol] || f.protocol}{f.port ? ` / ${f.port}` : ""}</td>
+                      <td>{formatBytes(f.bytes)}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </>
           )}
 
           {shownEvents.length > 0 && (

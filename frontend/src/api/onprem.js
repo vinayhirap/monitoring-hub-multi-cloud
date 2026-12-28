@@ -5,6 +5,10 @@ const j = (method, body) => ({ method, body: body === undefined ? undefined : JS
 
 export const listTargets  = () => apiFetch("/api/onprem/targets");
 export const listEvents   = () => apiFetch("/api/onprem/events");
+export const listFlows    = () => apiFetch("/api/onprem/flows");
+export const listHosts    = () => apiFetch("/api/onprem/hosts");
+export const setHostParent = (id, parent_id) =>
+  apiFetch(`/api/onprem/hosts/${encodeURIComponent(id)}/parent`, j("PUT", { parent_id }));
 export const createTarget = d => apiFetch("/api/onprem/targets", j("POST", d));
 export const updateTarget = (id, d) => apiFetch(`/api/onprem/targets/${encodeURIComponent(id)}`, j("PUT", d));
 export const deleteTarget = id => apiFetch(`/api/onprem/targets/${encodeURIComponent(id)}`, j("DELETE"));

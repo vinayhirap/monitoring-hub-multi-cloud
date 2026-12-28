@@ -766,7 +766,7 @@ def cost_explorer_report(start: str = Query(None), end: str = Query(None), granu
                 "provider_name": PROVIDER_NAMES[provider], "accounts": accts, "lookup_cost_usd": lookup_usd,
                 "lookup_requests": lookup_n, "scope_note": scope_note, "notes": notes})
     if not is_aws and state == "ok" and not rep["groups"] and rep.get("periods"):
-        # Billed zero: draw the same charts with $0 bars rather than an empty page.
+        # Billed zero: draw the same charts with zero bars rather than an empty page.
         zeros = [0.0] * len(rep["periods"])
         rep["groups"] = [{"key": n, "label": n, "total": 0.0, "share_pct": 0.0, "values": list(zeros), "quantity": None,
                           "unit": None, "accounts": [n], "regions": [], "categories": []} for n in sorted(names.values())] or \
@@ -774,7 +774,7 @@ def cost_explorer_report(start: str = Query(None), end: str = Query(None), granu
                           "quantity": None, "unit": None, "accounts": [], "regions": [], "categories": []}]
         settled = sum(1 for p in rep["periods"] if not p.get("provisional"))
         rep["totals"].update({"avg_per_settled_day_usd": 0.0, "settled_days": settled, "metrics_requested": 0})
-        rep["notes"].insert(0, f"{PROVIDER_NAMES[provider]} billed $0.00 for CloudOps's metric calls in this range. They fall inside the free monthly allowance. Amounts are in USD.")
+        rep["notes"].insert(0, f"{PROVIDER_NAMES[provider]} billed 0.00 USD for CloudOps's metric calls in this range. They fall inside the free monthly allowance. Amounts are in USD.")
     if not rep["reconciliation"]["ok"]:
         rep["notes"].append(f"The breakdowns do not add up to the same total (differ by {rep['reconciliation']['max_difference_usd']} USD). Do not rely on them until this is checked.")
     return rep
