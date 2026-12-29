@@ -5,7 +5,6 @@ import { listTargets, listEvents, listFlows, listScans, requestScan, listHosts, 
 import { useAuth } from "../auth/AuthContext";
 import { KINDS, targetState, formatBps, buildMap } from "../utils/onpremView";
 import { PageHeader, Badge, FilterBar, DataTable, EmptyState, ConfirmDialog, Panel, SegmentedControl } from "../components/ui";
-import RowMenu from "../components/RowMenu";
 import OnPremSetupGuide from "./OnPremSetupGuide";
 import "./OnPremMonitoring.css";
 
@@ -82,13 +81,13 @@ function SubnetScan({ projects, targets, onAdd }) {
   const columns = [
     { key: "address", header: "Address", render: f => <span className="op-mono">{f.address}</span> },
     { key: "name", header: "Name", sort: f => f.name, render: f => f.name || "—" },
-    { key: "add", header: <span className="op-sr">Add</span>, render: f => known.has(f.address)
+    { key: "add", header: <span className="op-sr">Add</span>, render: f => <span className="op-rowactions">{known.has(f.address)
       ? <Badge tone="ok">Monitored</Badge>
-      : <button type="button" className="ui-btn" onClick={() => onAdd({ project: id, address: f.address, name: f.name || f.address })}>Add</button> },
+      : <button type="button" className="ui-btn" onClick={() => onAdd({ project: id, address: f.address, name: f.name || f.address })}>Add</button>}</span> },
   ];
 
   return (
-    <Panel title="Find devices on a subnet" subtitle="The project's collector pings each address. No login is sent.">
+    <Panel flush title="Find devices on a subnet" subtitle="The project's collector pings each address. No login is sent.">
       <form className="op-inline" onSubmit={start}>
         <select className="ui-input" aria-label="Project to scan from" value={id} onChange={e => setProject(e.target.value)}>
           {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -225,10 +224,10 @@ export default function OnPremMonitoring() {
       <span className="op-rowactions">
         {t.ports.length > 0 && <button type="button" className="ui-btn" onClick={() => setOpenPorts(t.id)}>Ports ({t.ports.length})</button>}
         {t.last_checked_at && <Link className="ui-btn" to={`/accounts/${t.aws_account_id}/${t.resource_type}`}>Charts</Link>}
-        {canManage && <RowMenu label={`More actions for ${t.name}`} items={[
-          { key: "edit", label: "Edit", onClick: () => edit(t) },
-          { key: "delete", label: "Delete", danger: true, onClick: () => setRemoving(t) },
-        ]} />}
+        {canManage && <>
+          <button type="button" className="ui-btn" onClick={() => edit(t)} aria-label={`Edit ${t.name}`}>Edit</button>
+          <button type="button" className="ui-btn op-delete" onClick={() => setRemoving(t)} aria-label={`Delete ${t.name}`}>Delete</button>
+        </>}
       </span>
     ) },
   ];
@@ -236,7 +235,7 @@ export default function OnPremMonitoring() {
   const toSetup = <button type="button" className="ui-btn" onClick={() => setTab("setup")}>Open the setup guide</button>;
   const emptyDevices = shown.length === 0
     ? <EmptyState title="Nothing monitored yet" body="Install a collector, then add a device or check."
-        action={<span className="op-rowactions">{toSetup}{canManage && <button type="button" className="ui-btn ui-btn-primary" onClick={addNew}>Add device or check</button>}</span>} />
+        action={<span className="op-empty-actions">{toSetup}{canManage && <button type="button" className="ui-btn ui-btn-primary" onClick={addNew}>Add device or check</button>}</span>} />
     : <EmptyState title="Nothing matches these filters" action={<button type="button" className="ui-btn" onClick={() => { setState("all"); setQuery(""); }}>Clear filters</button>} />;
 
   return (
