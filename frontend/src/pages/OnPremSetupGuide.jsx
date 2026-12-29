@@ -54,7 +54,7 @@ function CollectorCommand({ projects, canManage }) {
           {busy ? "Creating…" : "Create install command"}
         </button>
       </div>
-      {error && <p className="op-error" role="alert">{error}</p>}
+      {error && <p className="op-note is-crit" role="alert">{error}</p>}
       {command && <><Code>{command}</Code><p>Works once, for 24 hours. Do not paste it into tickets or chat.</p></>}
     </>
   );
@@ -63,7 +63,7 @@ function CollectorCommand({ projects, canManage }) {
 export default function OnPremSetupGuide({ projects, canManage }) {
   return (
     <div className="op-guide">
-      {window.location.protocol === "http:" && <p className="op-warn">This hub is opened over http. Use HTTPS before connecting production sites.</p>}
+      {window.location.protocol === "http:" && <p className="op-note is-warn">This hub is opened over http. Use HTTPS before connecting production sites.</p>}
 
       <details><summary>Monitor servers</summary>
         <p>Open Host Agents, choose Add server, pick the project and run the command shown on that server.</p>
@@ -123,7 +123,7 @@ journalctl -u cloudops-collector -n 30`}</Code>
       </details>
 
       <details><summary>Firewall rules</summary>
-        <table className="op-table"><thead><tr><th>From</th><th>To</th><th>Port</th></tr></thead><tbody>
+        <table className="op-guide-table"><thead><tr><th>From</th><th>To</th><th>Port</th></tr></thead><tbody>
           <tr><td>Collector</td><td>Routers and switches</td><td>UDP 161</td></tr>
           <tr><td>Collector</td><td>Checked servers</td><td>Ping and the checked ports</td></tr>
           <tr><td>Collector and servers</td><td>This hub</td><td>TCP 443</td></tr>

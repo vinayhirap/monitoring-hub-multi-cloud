@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { getLiveAccounts } from "../api/api";
 import { listTargets, listEvents, listFlows, listScans, requestScan, listHosts, setHostParent, createTarget, updateTarget, deleteTarget } from "../api/onprem";
 import { useAuth } from "../auth/AuthContext";
 import { KINDS, targetState, formatBps, buildMap } from "../utils/onpremView";
+import { PageHeader, Badge, FilterBar, DataTable, EmptyState, ConfirmDialog, Panel, SegmentedControl } from "../components/ui";
+import RowMenu from "../components/RowMenu";
 import OnPremSetupGuide from "./OnPremSetupGuide";
 import "./OnPremMonitoring.css";
 
@@ -13,13 +15,41 @@ const STATE_LABEL = { up: "Up", down: "Down", stale: "No recent data", waiting: 
 const PROTOCOLS = { 1: "ICMP", 6: "TCP", 17: "UDP" };
 const formatBytes = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} KB`;
 
+const TONE = { up: "ok", down: "crit", stale: "warn", waiting: "warn", off: "mute" };
+const TABS = [
+  { key: "devices", label: "Devices" }, { key: "map", label: "Network map" }, { key: "find", label: "Find devices" },
+  { key: "activity", label: "Traffic and messages" }, { key: "setup", label: "Setup guide" },
+];
+const StateBadge = ({ state }) => <Badge tone={TONE[state]}>{STATE_LABEL[state]}</Badge>;
+
+// Same behaviour as the dialogs elsewhere: Esc or a click outside closes it.
+function Modal({ title, onClose, wide, children }) {
+  const id = useId();
+  useEffect(() => {
+    const onKey = e => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="ui-scrim" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={`ui-dialog op-dialog${wide ? " op-dialog-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={id}>
+        <h2 id={id} className="ui-h2">{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function MapNode({ node, onAdd }) {
   const state = node.target ? targetState(node.target) : null;
   return (
     <li>
-      {state && <span className={`op-state op-${state}`}>{STATE_LABEL[state]}</span>} <strong>{node.name}</strong>
-      <small>{[node.address, node.via, node.target ? "" : "not monitored"].filter(Boolean).join(" · ")}</small>
-      {!node.target && onAdd && <button type="button" className="ui-btn" onClick={() => onAdd(node)}>Add</button>}
+      <span className="op-node">
+        {state ? <StateBadge state={state} /> : <Badge>Not monitored</Badge>}
+        <strong>{node.name}</strong>
+        <span className="op-hint">{[node.address, node.via].filter(Boolean).join(", ")}</span>
+        {!node.target && onAdd && <button type="button" className="ui-btn" onClick={() => onAdd(node)}>Add</button>}
+      </span>
       {node.children.length > 0 && <ul>{node.children.map(c => <MapNode key={c.key} node={c} onAdd={onAdd} />)}</ul>}
     </li>
   );
@@ -49,33 +79,32 @@ function SubnetScan({ projects, targets, onAdd }) {
     catch (err) { setError(err.detail || err.message); }
   }
 
+  const columns = [
+    { key: "address", header: "Address", render: f => <span className="op-mono">{f.address}</span> },
+    { key: "name", header: "Name", sort: f => f.name, render: f => f.name || "—" },
+    { key: "add", header: <span className="op-sr">Add</span>, render: f => known.has(f.address)
+      ? <Badge tone="ok">Monitored</Badge>
+      : <button type="button" className="ui-btn" onClick={() => onAdd({ project: id, address: f.address, name: f.name || f.address })}>Add</button> },
+  ];
+
   return (
-    <>
-      <h2 className="ui-h2">Find devices on a subnet</h2>
-      <form className="op-pick" onSubmit={start}>
+    <Panel title="Find devices on a subnet" subtitle="The project's collector pings each address. No login is sent.">
+      <form className="op-inline" onSubmit={start}>
         <select className="ui-input" aria-label="Project to scan from" value={id} onChange={e => setProject(e.target.value)}>
           {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
-        <input className="ui-input" aria-label="Subnet" placeholder="10.20.1.0/24" required value={cidr}
+        <input className="ui-input op-mono" aria-label="Subnet" placeholder="10.20.1.0/24" required value={cidr}
           onChange={e => setCidr(e.target.value)} />
-        <button className="ui-btn" disabled={waiting}>{waiting ? "Scanning…" : "Scan"}</button>
+        <button className="ui-btn ui-btn-primary" disabled={waiting}>{waiting ? "Scanning…" : "Scan"}</button>
       </form>
-      {error && <p className="op-error" role="alert">{error}</p>}
-      {waiting && <p>Waiting for the collector. This can take a minute or two.</p>}
-      {scan?.status === "failed" && <p className="op-error" role="alert">{scan.error}</p>}
-      {scan?.status === "done" && (scan.found.length === 0 ? <p>Nothing on {scan.cidr} answered ping.</p> : (
-        <div className="op-scroll">
-          <table className="ui-table">
-            <thead><tr><th>Address</th><th>Name</th><th></th></tr></thead>
-            <tbody>{scan.found.map(f => (
-              <tr key={f.address}><td>{f.address}</td><td>{f.name}</td>
-                <td>{known.has(f.address) ? "Monitored" : <button type="button" className="ui-btn"
-                  onClick={() => onAdd({ project: id, address: f.address, name: f.name || f.address })}>Add</button>}</td></tr>
-            ))}</tbody>
-          </table>
-        </div>
-      ))}
-    </>
+      {error && <p className="op-note is-crit" role="alert">{error}</p>}
+      {waiting && <p className="op-note">Waiting for the collector to scan {scan.cidr}. This can take a minute or two.</p>}
+      {scan?.status === "failed" && <p className="op-note is-crit" role="alert">Last scan of {scan.cidr} failed: {scan.error}</p>}
+      {scan?.status === "done" && (
+        <DataTable columns={columns} rows={scan.found} rowKey={f => f.address}
+          empty={<EmptyState title={`Nothing on ${scan.cidr} answered ping`} />} />
+      )}
+    </Panel>
   );
 }
 
@@ -90,6 +119,10 @@ export default function OnPremMonitoring() {
   const [filter, setFilter] = useState("");
   const [form, setForm] = useState(null);
   const [openPorts, setOpenPorts] = useState(null);
+  const [removing, setRemoving] = useState(null);
+  const [tab, setTab] = useState("devices");
+  const [state, setState] = useState("all");
+  const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -133,19 +166,27 @@ export default function OnPremMonitoring() {
     }
   }
 
-  async function remove(t) {
-    if (!window.confirm(`Delete ${t.name}? Its history charts are removed.`)) return;
-    try { await deleteTarget(t.id); await load(); } catch (err) { setError(err.detail || err.message); }
+  async function remove() {
+    try { await deleteTarget(removing.id); await load(); } catch (err) { setError(err.detail || err.message); }
+    setRemoving(null);
   }
 
   const shown = targets.filter(t => !filter || String(t.aws_account_id) === filter);
-  const count = state => shown.filter(t => targetState(t) === state).length;
+  const group = t => { const v = targetState(t); return v === "stale" || v === "waiting" ? "nodata" : v; };
+  const count = key => shown.filter(t => group(t) === key).length;
+  const needle = query.trim().toLowerCase();
+  const rows = shown.filter(t => (state === "all" || group(t) === state)
+    && (!needle || [t.name, t.address, t.account_name].some(v => String(v || "").toLowerCase().includes(needle))));
   const set = key => e => setForm(f => ({ ...f, [key]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
+  const inScope = item => shown.some(t => t.aws_account_id === item.aws_account_id);
 
   const map = buildMap(shown);
-  const shownEvents = events.filter(e => shown.some(t => t.aws_account_id === e.aws_account_id));
-  const shownFlows = flows.filter(f => shown.some(t => t.aws_account_id === f.aws_account_id));
-  const shownHosts = hosts.filter(h => shown.some(t => t.aws_account_id === h.aws_account_id));
+  const shownEvents = events.filter(inScope);
+  const shownFlows = flows.filter(inScope);
+  const shownHosts = hosts.filter(inScope);
+  const portsOf = targets.find(t => t.id === openPorts);
+  const ready = !off && projects.length > 0;
+
   const changeParent = async (host, value) => {
     try {
       await setHostParent(host.id, value ? Number(value) : null);
@@ -153,188 +194,209 @@ export default function OnPremMonitoring() {
       await load();
     } catch (e) { setError(e.detail || e.message); }
   };
+  const addNew = () => { setError(""); setForm({ ...EMPTY, aws_account_id: filter || String(projects[0]?.id ?? "") }); };
   // Opens the form pre-filled. A ping check by default: a reported address is not proof it may get the SNMP login.
   const addFromMap = n => {
     setError("");
     setForm({ ...EMPTY, aws_account_id: String(n.project), kind: "ping", name: n.name.slice(0, 100), address: n.address || "" });
-    window.scrollTo({ top: 0, behavior: "smooth" });
   };
+  const edit = t => {
+    setError("");
+    setForm({ ...EMPTY, ...t, aws_account_id: String(t.aws_account_id), port: t.port ?? "", parent_id: t.parent_id ?? "",
+      credential_profile: t.credential_profile || "default", enabled: !!t.enabled });
+  };
+
+  const columns = [
+    { key: "state", header: "State", sort: t => targetState(t), render: t => <StateBadge state={targetState(t)} /> },
+    { key: "name", header: "Name", sort: t => t.name, render: t => (
+      <span className="op-cell">
+        <span>{t.name}</span>
+        <span className="op-hint" title="Use this ID for SLOs and the status page">{t.resource_type || (t.kind === "snmp" ? "netdevice" : "netcheck")}:{t.id}
+          {t.parent_id ? `, through ${targets.find(p => p.id === t.parent_id)?.name}` : ""}</span>
+        {targetState(t) === "down" && t.last_error && <span className="op-hint is-crit">{t.last_error}</span>}
+        {t.info && <span className="op-hint" title={t.info}>{t.info.slice(0, 60)}</span>}
+      </span>
+    ) },
+    { key: "kind", header: "Type", sort: t => KINDS[t.kind].label, render: t => KINDS[t.kind].label },
+    { key: "address", header: "Address", sort: t => t.address, render: t => <span className="op-mono">{t.address}{t.port ? `:${t.port}` : ""}</span> },
+    { key: "project", header: "Project", sort: t => t.account_name, render: t => <span className="op-cell"><span>{t.account_name}</span><span className="op-hint">{t.site}</span></span> },
+    { key: "checked", header: "Last checked", sort: t => t.last_checked_at || "", render: t => t.last_checked_at ? new Date(t.last_checked_at).toLocaleTimeString() : "—" },
+    { key: "actions", header: <span className="op-sr">Actions</span>, render: t => (
+      <span className="op-rowactions">
+        {t.ports.length > 0 && <button type="button" className="ui-btn" onClick={() => setOpenPorts(t.id)}>Ports ({t.ports.length})</button>}
+        {t.last_checked_at && <Link className="ui-btn" to={`/accounts/${t.aws_account_id}/${t.resource_type}`}>Charts</Link>}
+        {canManage && <RowMenu label={`More actions for ${t.name}`} items={[
+          { key: "edit", label: "Edit", onClick: () => edit(t) },
+          { key: "delete", label: "Delete", danger: true, onClick: () => setRemoving(t) },
+        ]} />}
+      </span>
+    ) },
+  ];
+
+  const toSetup = <button type="button" className="ui-btn" onClick={() => setTab("setup")}>Open the setup guide</button>;
+  const emptyDevices = shown.length === 0
+    ? <EmptyState title="Nothing monitored yet" body="Install a collector, then add a device or check."
+        action={<span className="op-rowactions">{toSetup}{canManage && <button type="button" className="ui-btn ui-btn-primary" onClick={addNew}>Add device or check</button>}</span>} />
+    : <EmptyState title="Nothing matches these filters" action={<button type="button" className="ui-btn" onClick={() => { setState("all"); setQuery(""); }}>Clear filters</button>} />;
 
   return (
     <div className="op-page">
-      <header className="op-head">
-        <div>
-          <h1>On-Prem Monitoring</h1>
-          <p>Routers, switches, firewalls and service checks. Servers are under <Link to="/host-agents">Host Agents</Link>.</p>
-        </div>
-        {canManage && !off && projects.length > 0 && (
-          <button type="button" className="ui-btn ui-btn-primary"
-            onClick={() => { setError(""); setForm({ ...EMPTY, aws_account_id: filter || String(projects[0]?.id ?? "") }); }}>
-            Add device or check
-          </button>
-        )}
-      </header>
+      <PageHeader title="On-Prem Monitoring"
+        subtitle={<>Routers, switches, firewalls and service checks. Servers are under <Link to="/host-agents">Host Agents</Link>.</>}
+        actions={ready && <>
+          <select className="ui-input" aria-label="Project" value={filter} onChange={e => setFilter(e.target.value)}>
+            <option value="">All projects</option>
+            {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <button type="button" className="ui-btn" onClick={load}>Refresh</button>
+          {canManage && <button type="button" className="ui-btn ui-btn-primary" onClick={addNew}>Add device or check</button>}
+        </>} />
 
-      {off && <p className="op-warn" role="alert">This is turned off on the server. Set HOST_AGENT_ENABLED=true in the hub&apos;s .env and restart.</p>}
-      {(error || loadError) && <p className="op-error" role="alert">{error || loadError}</p>}
-      {!loading && !off && !loadError && !projects.length && <p className="op-warn">No on-prem project yet. <Link to="/onboarding">Onboard one first</Link>.</p>}
+      {off && <Panel><EmptyState title="On-prem monitoring is turned off" body="Set HOST_AGENT_ENABLED=true in the server's .env file and restart." /></Panel>}
+      {!form && (error || loadError) && <p className="op-note is-crit" role="alert">{error || loadError}</p>}
+      {!loading && !off && !loadError && !projects.length && (
+        <Panel><EmptyState title="No on-prem project yet" action={<Link className="ui-btn ui-btn-primary" to="/onboarding">Onboard a project</Link>} /></Panel>
+      )}
 
-      {!off && projects.length > 0 && (
+      {ready && (
         <>
-          <div className="op-bar">
-            <select className="ui-input" aria-label="Project" value={filter} onChange={e => setFilter(e.target.value)}>
-              <option value="">All projects</option>
-              {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-            <span className="op-up">{count("up")} up</span>
-            <span className="op-down">{count("down")} down</span>
-            <span>{count("stale") + count("waiting")} without data</span>
-          </div>
+          <SegmentedControl label="On-prem views" options={TABS} value={tab} onChange={setTab} />
 
-          {form && (
-            <form className="op-form" onSubmit={save}>
-              <label>Project
-                <select className="ui-input" required disabled={!!form.id} value={form.aws_account_id} onChange={set("aws_account_id")}>
-                  {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              </label>
-              <label>Type
-                <select className="ui-input" disabled={!!form.id} value={form.kind} onChange={set("kind")}>
-                  {Object.entries(KINDS).map(([id, k]) => <option key={id} value={id}>{k.label}</option>)}
-                </select>
-              </label>
-              <label>Name<input className="ui-input" required maxLength={100} value={form.name} onChange={set("name")} placeholder="Core switch 1" /></label>
-              <label>{KINDS[form.kind].address}<input className="ui-input" required maxLength={255} value={form.address} onChange={set("address")} placeholder={KINDS[form.kind].example} /></label>
-              {(form.kind === "tcp" || form.kind === "snmp") && (
-                <label>Port<input className="ui-input" type="number" min={1} max={65535} required={form.kind === "tcp"}
-                  value={form.port} onChange={set("port")} placeholder={form.kind === "snmp" ? "161" : "3306"} /></label>
-              )}
-              {form.kind === "snmp" && (
-                <label>SNMP login profile<input className="ui-input" pattern="[A-Za-z0-9_\-]*" maxLength={50} value={form.credential_profile} onChange={set("credential_profile")} />
-                  <small>A name in the collector&apos;s config. Passwords are never entered here.</small></label>
-              )}
-              <label>Connected through (optional)
-                <select className="ui-input" value={form.parent_id ?? ""} onChange={set("parent_id")}>
-                  <option value="">Nothing</option>
-                  {targets.filter(t => String(t.aws_account_id) === String(form.aws_account_id) && t.id !== form.id)
-                    .map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </select>
-                <small>While that device is down, alerts from this one stay silent.</small></label>
-              <label className="op-check"><input type="checkbox" checked={form.enabled} onChange={set("enabled")} /> Monitor this</label>
-              <div className="op-actions">
-                <button type="button" className="ui-btn" onClick={() => setForm(null)}>Cancel</button>
-                <button type="submit" className="ui-btn ui-btn-primary">Save</button>
-              </div>
-            </form>
-          )}
-
-          {loading ? <p>Loading…</p> : !shown.length ? <p className="op-empty">Nothing added yet.</p> : (
-            <div className="op-scroll">
-              <table className="op-table">
-                <thead><tr><th>Status</th><th>Name</th><th>Type</th><th>Address</th><th>Project</th><th>Last checked</th><th><span className="op-sr">Actions</span></th></tr></thead>
-                <tbody>
-                  {shown.map(t => {
-                    const state = targetState(t);
-                    return [
-                      <tr key={t.id}>
-                        <td><span className={`op-state op-${state}`}>{STATE_LABEL[state]}</span>{state === "down" && t.last_error && <small>{t.last_error}</small>}</td>
-                        <td>{t.name}<small title="Use this ID for SLOs and the status page">ID {t.kind === "snmp" ? "netdevice" : "netcheck"}:{t.id}</small>{t.parent_id && <small>Through {targets.find(p => p.id === t.parent_id)?.name}</small>}{t.info && <small title={t.info}>{t.info.slice(0, 60)}</small>}</td>
-                        <td>{KINDS[t.kind].label}</td>
-                        <td>{t.address}{t.port ? `:${t.port}` : ""}</td>
-                        <td>{t.account_name}<small>{t.site}</small></td>
-                        <td>{t.last_checked_at ? new Date(t.last_checked_at).toLocaleTimeString() : "-"}</td>
-                        <td className="op-row-actions">
-                          {t.ports.length > 0 && <button type="button" className="ui-btn" aria-expanded={openPorts === t.id} onClick={() => setOpenPorts(openPorts === t.id ? null : t.id)}>Ports ({t.ports.length})</button>}
-                          {t.last_checked_at && <Link className="ui-btn" to={`/accounts/${t.aws_account_id}/${t.resource_type}`}>Charts</Link>}
-                          {canManage && <button type="button" className="ui-btn" onClick={() => setForm({ ...EMPTY, ...t, aws_account_id: String(t.aws_account_id), port: t.port ?? "", parent_id: t.parent_id ?? "", credential_profile: t.credential_profile || "default", enabled: !!t.enabled })}>Edit</button>}
-                          {canManage && <button type="button" className="ui-btn" onClick={() => remove(t)}>Delete</button>}
-                        </td>
-                      </tr>,
-                      openPorts === t.id && (
-                        <tr key={`${t.id}-ports`}><td colSpan={7}>
-                          <table className="op-table">
-                            <thead><tr><th>Port</th><th>State</th><th>In</th><th>Out</th><th>Use in / out</th><th>Errors per min</th></tr></thead>
-                            <tbody>{t.ports.map(p => (
-                              <tr key={p.name}><td>{p.name}</td><td>{p.up ? "Up" : p.seen_up ? "Down" : "Not connected"}</td>
-                                <td>{formatBps(p.in_bps)}</td><td>{formatBps(p.out_bps)}</td>
-                                <td>{p.in_util_pct ?? "-"}% / {p.out_util_pct ?? "-"}%</td><td>{p.errors_per_min ?? "-"}</td></tr>
-                            ))}</tbody>
-                          </table>
-                        </td></tr>
-                      ),
-                    ];
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {shownHosts.length > 0 && (
+          {tab === "devices" && (
             <>
-              <h2 className="ui-h2">Servers with the Host Agent</h2>
-              <div className="op-scroll">
-                <table className="ui-table">
-                  <thead><tr><th>Server</th><th>Project</th><th>Connected through</th></tr></thead>
-                  <tbody>{shownHosts.map(h => (
-                    <tr key={h.id}><td>{h.hostname}</td><td>{h.account_name}</td>
-                      <td><select className="ui-input" aria-label={`${h.hostname} is connected through`} disabled={!canManage}
-                                  value={h.parent_id ?? ""} onChange={e => changeParent(h, e.target.value)}>
+              <FilterBar active={state} onChange={setState} search={query} onSearch={setQuery} placeholder="Search name or address"
+                chips={[
+                  { key: "all", label: "All", count: shown.length },
+                  { key: "up", label: "Up", tone: "ok", count: count("up") },
+                  { key: "down", label: "Down", tone: "crit", count: count("down") },
+                  { key: "nodata", label: "No data", tone: "warn", count: count("nodata") },
+                  { key: "off", label: "Paused", tone: "mute", count: count("off") },
+                ]} />
+              <Panel flush>
+                <DataTable columns={columns} rows={rows} rowKey={t => t.id} loading={loading} empty={emptyDevices}
+                  initialSort={{ key: "name", dir: "asc" }} />
+              </Panel>
+              {shownHosts.length > 0 && (
+                <Panel flush title="Servers with the Host Agent" subtitle="Choose the device each one is connected through.">
+                  <DataTable rows={shownHosts} rowKey={h => h.id} columns={[
+                    { key: "hostname", header: "Server", sort: h => h.hostname, render: h => <span className="op-mono">{h.hostname}</span> },
+                    { key: "account_name", header: "Project" },
+                    { key: "parent", header: "Connected through", render: h => (
+                      <select className="ui-input" aria-label={`${h.hostname} is connected through`} disabled={!canManage}
+                        value={h.parent_id ?? ""} onChange={e => changeParent(h, e.target.value)}>
                         <option value="">Nothing</option>
-                        {targets.filter(t => t.aws_account_id === h.aws_account_id)
-                          .map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                      </select></td></tr>
-                  ))}</tbody>
-                </table>
-              </div>
+                        {targets.filter(t => t.aws_account_id === h.aws_account_id).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                    ) },
+                  ]} />
+                </Panel>
+              )}
             </>
           )}
 
-          {shownFlows.length > 0 && (
-            <>
-              <h2 className="ui-h2">Top traffic (last hour)</h2>
-              <div className="op-scroll">
-                <table className="ui-table">
-                  <thead><tr><th>Seen by</th><th>From</th><th>To</th><th>Protocol / port</th><th>Data</th></tr></thead>
-                  <tbody>{shownFlows.map(f => (
-                    <tr key={`${f.name}-${f.src}-${f.dst}-${f.protocol}-${f.port}`}><td>{f.name}</td><td>{f.src}</td>
-                      <td>{f.dst}</td><td>{PROTOCOLS[f.protocol] || f.protocol}{f.port ? ` / ${f.port}` : ""}</td>
-                      <td>{formatBytes(f.bytes)}</td></tr>
-                  ))}</tbody>
-                </table>
-              </div>
-            </>
+          {tab === "map" && (
+            <Panel title="Network map" subtitle="Built from “Connected through” and what devices report over LLDP or CDP.">
+              {map.length > 0
+                ? <div className="op-map"><ul>{map.map(n => <MapNode key={n.key} node={n} onAdd={canManage ? addFromMap : null} />)}</ul></div>
+                : <EmptyState title="No links yet" body="Set “Connected through” on a device, or enable LLDP or CDP on your switches." />}
+            </Panel>
           )}
 
-          {shownEvents.length > 0 && (
-            <>
-              <h2 className="ui-h2">Device messages</h2>
-              <div className="op-scroll">
-                <table className="ui-table">
-                  <thead><tr><th>Time</th><th>Device</th><th>Source</th><th>Message</th></tr></thead>
-                  <tbody>{shownEvents.map(e => (
-                    <tr key={e.id}><td>{new Date(e.received_at).toLocaleString()}</td><td>{e.name}</td>
-                      <td>{e.source}{e.severity <= 3 ? " (error)" : ""}</td><td>{e.message}</td></tr>
-                  ))}</tbody>
-                </table>
-              </div>
-            </>
-          )}
+          {tab === "find" && (canManage
+            ? <SubnetScan projects={projects} targets={targets} onAdd={addFromMap} />
+            : <Panel><EmptyState title="Scanning needs manage access" /></Panel>)}
 
-          {canManage && projects.length > 0 && <SubnetScan projects={projects} targets={targets} onAdd={addFromMap} />}
-
-          {map.length > 0 && (
+          {tab === "activity" && (
             <>
-              <h2 className="ui-h2">Network map</h2>
-              <div className="op-scroll op-map">
-                <ul>{map.map(n => <MapNode key={n.key} node={n} onAdd={canManage ? addFromMap : null} />)}</ul>
-              </div>
+              <Panel flush title="Top traffic" subtitle="Busiest conversations in the last hour.">
+                <DataTable rows={shownFlows} rowKey={f => `${f.name}-${f.src}-${f.dst}-${f.protocol}-${f.port}`}
+                  empty={<EmptyState title="No traffic data" body="Send NetFlow, IPFIX or sFlow to the collector." action={toSetup} />}
+                  columns={[
+                    { key: "name", header: "Seen by" },
+                    { key: "src", header: "From", render: f => <span className="op-mono">{f.src}</span> },
+                    { key: "dst", header: "To", render: f => <span className="op-mono">{f.dst}</span> },
+                    { key: "protocol", header: "Protocol / port", render: f => `${PROTOCOLS[f.protocol] || f.protocol}${f.port ? ` / ${f.port}` : ""}` },
+                    { key: "bytes", header: "Data", num: true, sort: f => f.bytes, render: f => formatBytes(f.bytes) },
+                  ]} />
+              </Panel>
+              <Panel flush title="Device messages" subtitle="Syslog, SNMP traps and configuration changes.">
+                <DataTable rows={shownEvents} rowKey={e => e.id}
+                  empty={<EmptyState title="No messages" body="Point a device's syslog or traps at the collector." action={toSetup} />}
+                  columns={[
+                    { key: "received_at", header: "Time", sort: e => e.received_at, render: e => new Date(e.received_at).toLocaleString() },
+                    { key: "name", header: "Device", sort: e => e.name },
+                    { key: "source", header: "Source", render: e => <Badge tone={e.severity <= 3 ? "crit" : "mute"}>{e.source}</Badge> },
+                    { key: "message", header: "Message", render: e => <span className="op-message">{e.message}</span> },
+                  ]} />
+              </Panel>
             </>
           )}
         </>
       )}
 
-      <h2 className="ui-h2">Setup guide</h2>
-      <OnPremSetupGuide projects={projects} canManage={canManage && !off} />
+      {!off && (tab === "setup" || !ready) && (
+        <Panel title="Setup guide" subtitle="Open a step to see its commands.">
+          <OnPremSetupGuide projects={projects} canManage={canManage && !off} />
+        </Panel>
+      )}
+
+      {form && (
+        <Modal title={form.id ? "Edit device or check" : "Add device or check"} onClose={() => { setForm(null); setError(""); }}>
+          <form className="op-form" onSubmit={save}>
+            <label>Project
+              <select className="ui-input" required disabled={!!form.id} value={form.aws_account_id} onChange={set("aws_account_id")}>
+                {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+            <label>Type
+              <select className="ui-input" disabled={!!form.id} value={form.kind} onChange={set("kind")}>
+                {Object.entries(KINDS).map(([id, k]) => <option key={id} value={id}>{k.label}</option>)}
+              </select>
+            </label>
+            <label>Name<input className="ui-input" autoFocus required maxLength={100} value={form.name} onChange={set("name")} placeholder="Core switch 1" /></label>
+            <label>{KINDS[form.kind].address}<input className="ui-input" required maxLength={255} value={form.address} onChange={set("address")} placeholder={KINDS[form.kind].example} /></label>
+            {(form.kind === "tcp" || form.kind === "snmp") && (
+              <label>Port<input className="ui-input" type="number" min={1} max={65535} required={form.kind === "tcp"}
+                value={form.port} onChange={set("port")} placeholder={form.kind === "snmp" ? "161" : "3306"} /></label>
+            )}
+            {form.kind === "snmp" && (
+              <label>SNMP login profile<input className="ui-input" pattern="[A-Za-z0-9_\-]*" maxLength={50} value={form.credential_profile} onChange={set("credential_profile")} />
+                <span className="op-hint">A name in the collector&apos;s config. Passwords are never entered here.</span></label>
+            )}
+            <label>Connected through (optional)
+              <select className="ui-input" value={form.parent_id ?? ""} onChange={set("parent_id")}>
+                <option value="">Nothing</option>
+                {targets.filter(t => String(t.aws_account_id) === String(form.aws_account_id) && t.id !== form.id)
+                  .map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+              <span className="op-hint">While that device is down, alerts from this one stay silent.</span></label>
+            <label className="op-check"><input type="checkbox" checked={form.enabled} onChange={set("enabled")} /> Monitor this</label>
+            {error && <p className="op-note is-crit" role="alert">{error}</p>}
+            <div className="ui-dialog-actions">
+              <button type="button" className="ui-btn" onClick={() => { setForm(null); setError(""); }}>Cancel</button>
+              <button type="submit" className="ui-btn ui-btn-primary">Save</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {portsOf && (
+        <Modal wide title={`Ports on ${portsOf.name}`} onClose={() => setOpenPorts(null)}>
+          <DataTable dense rows={portsOf.ports} rowKey={p => p.name} columns={[
+            { key: "name", header: "Port", sort: p => p.name },
+            { key: "up", header: "State", render: p => <Badge tone={p.up ? "ok" : p.seen_up ? "crit" : "mute"}>{p.up ? "Up" : p.seen_up ? "Down" : "Not connected"}</Badge> },
+            { key: "in_bps", header: "In", num: true, render: p => formatBps(p.in_bps) },
+            { key: "out_bps", header: "Out", num: true, render: p => formatBps(p.out_bps) },
+            { key: "util", header: "Use in / out", num: true, render: p => [p.in_util_pct, p.out_util_pct].map(v => v == null ? "—" : `${v}%`).join(" / ") },
+            { key: "errors_per_min", header: "Errors per min", num: true, render: p => p.errors_per_min ?? "-" },
+          ]} />
+          <div className="ui-dialog-actions"><button type="button" className="ui-btn" onClick={() => setOpenPorts(null)}>Close</button></div>
+        </Modal>
+      )}
+
+      <ConfirmDialog open={!!removing} danger title="Delete this device or check?" confirmLabel="Delete"
+        body={removing && <>Deleting <strong>{removing.name}</strong> also removes its history charts.</>}
+        onConfirm={remove} onCancel={() => setRemoving(null)} />
     </div>
   );
 }
