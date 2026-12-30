@@ -90,3 +90,15 @@ def test_slo_with_downtime_handles_the_decimal_mysql_returns():
     out = scope["_compute_status"](Cur(), {"window_days": 30, "target_pct": Decimal("99.9"), "synthetic_check_id": None,
                                       "resource_id": "netcheck:1", "aws_account_id": 1, "metric_name": None})
     assert out["status"] == "warning" or out["budget_consumed_pct"] > 0
+
+
+def test_a_silent_collector_is_described_as_an_unmonitored_site():
+    import ast
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app/collector/host_agent_watchdog.py"
+    function = [n for n in ast.parse(source.read_text()).body if getattr(n, "name", "") == "build_detail"]
+    scope = {"_fmt_age": lambda s: "5m", "DETAIL_MAX_LEN": 500}
+    exec(compile(ast.Module(body=function, type_ignores=[]), "w", "exec"), scope)
+    text = scope["build_detail"]("collector-site1", "stale", 300, 180, None)
+    assert "NOT being monitored" in text and "EC2" not in text
+    assert "EC2" in scope["build_detail"]("web-1", "stale", 300, 180, None)

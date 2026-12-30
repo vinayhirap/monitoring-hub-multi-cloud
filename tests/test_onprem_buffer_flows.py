@@ -16,7 +16,7 @@ def site(monkeypatch, tmp_path):
     def request(config, path, body=None, token=None):
         if not hub["up"]:
             raise urllib.error.URLError("down")
-        if path.endswith("targets"):
+        if path.split("?")[0].endswith("targets"):
             return {"targets": [{"id": 1, "kind": "ping", "address": "10.0.0.1"}]}
         sent.extend(body["results"])
         return {}

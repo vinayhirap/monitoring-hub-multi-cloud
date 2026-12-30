@@ -92,6 +92,10 @@ def build_detail(hostname, state, age_seconds, stale_s, instance):
     """Human text for the alert (notification body + watchdog state row). `instance` is None when no EC2 row exists,
     else {"state": <instance_state>, "status_check_failed": True|False|None}."""
     level = "offline" if state == "offline" else "stale"
+    if str(hostname).startswith("collector-"):          # on-prem site collector: say what it means for the site
+        return (f"Site collector {hostname} is not sending data: nothing received for {_fmt_age(age_seconds)}. "
+                f"Devices and checks at this site are NOT being monitored. Check that the machine is on, the "
+                f"cloudops-collector service is running and it can reach CloudOps.")[:DETAIL_MAX_LEN]
     text = (f"Host agent on {hostname} is {level}: no heartbeat for {_fmt_age(age_seconds)} "
             f"(stale after {stale_s}s).")
     if instance is None:
@@ -333,6 +337,11 @@ def _evaluate_host(cursor, host, stale_s, silenced_map, stats, after_commit):
 def _notify(kind, alert_id, host, target, severity, age, threshold, detail, account_name):
     """Runs AFTER commit. Same fan-out as alert_evaluator; each step is independent and never raises."""
     priority = None
+    # A readable name in messages: the machine, and for a site collector what has actually happened.
+    hostname = host.get("hostname")
+    names = {"resource_name": hostname} if hostname else {}
+    if str(hostname).startswith("collector-"):
+        names["metric_label"] = "Site collector not sending data"
     try:
         from app.priority import enabled as priority_enabled, compute_priority
         if priority_enabled():
@@ -350,7 +359,7 @@ def _notify(kind, alert_id, host, target, severity, age, threshold, detail, acco
         notify_alert_event(kind, {
             "id": alert_id, "severity": severity, "metric_name": METRIC, "resource_id": target["resource_id"],
             "account_name": account_name, "aws_account_id": host["aws_account_id"], "value": age,
-            "threshold": threshold, "silenced": False, "priority": priority, "detail": detail,
+            "threshold": threshold, "silenced": False, "priority": priority, "detail": detail, **names,
         })
     except Exception:
         logger.warning("[host-agent-watchdog] notify_alert_event failed", exc_info=True)
@@ -360,7 +369,7 @@ def _notify(kind, alert_id, host, target, severity, age, threshold, detail, acco
         rule_dispatch.enqueue_channel_event(kind, {
             "id": alert_id, "severity": severity, "metric_name": METRIC, "resource_id": target["resource_id"],
             "account_name": account_name, "aws_account_id": host["aws_account_id"], "value": age,
-            "threshold": threshold, "silenced": False, "priority": priority,
+            "threshold": threshold, "silenced": False, "priority": priority, **names,
         })
     except Exception:
         logger.warning("[host-agent-watchdog] could not queue the email-rule mail", exc_info=True)

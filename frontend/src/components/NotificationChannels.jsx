@@ -8,7 +8,7 @@ import { formatStamp, zoneLabel } from "../utils/timeFormat";
 import { Panel, Badge, ConfirmDialog, EmptyState } from "./ui";
 import {
   getNotificationChannels, createNotificationChannel, updateNotificationChannel,
-  deleteNotificationChannel, testNotificationChannel, getNotificationLog,
+  deleteNotificationChannel, testNotificationChannel, getNotificationLog, getLiveAccounts,
 } from "../api/api";
 
 const TYPES = [
@@ -19,7 +19,7 @@ const TYPES = [
   { key: "servicenow", label: "ServiceNow", hint: "https://yourcompany.service-now.com username password" },
   { key: "email",   label: "Email",   hint: "One or more addresses, comma-separated" },
 ];
-const BLANK = { id: null, name: "", type: "slack", target: "", min_severity: "CRITICAL", opened: true, escalated: true, enabled: true };
+const BLANK = { id: null, name: "", type: "slack", target: "", min_severity: "CRITICAL", aws_account_id: "", opened: true, escalated: true, enabled: true };
 
 export default function NotificationChannels() {
   const { ianaName } = useTimezone();
@@ -32,6 +32,8 @@ export default function NotificationChannels() {
   const [err, setErr] = useState("");
   const [note, setNote] = useState({});         // per-channel test result
   const [del, setDel] = useState(null);
+  const [accounts, setAccounts] = useState([]);
+  useEffect(() => { getLiveAccounts().then(setAccounts).catch(() => setAccounts([])); }, []);
 
   const load = useCallback(async () => {
     try {
@@ -42,7 +44,7 @@ export default function NotificationChannels() {
   useEffect(() => { load(); }, [load]);
 
   const edit = (r) => setForm({
-    id: r.id, name: r.name, type: r.type, target: "", min_severity: r.min_severity,
+    id: r.id, name: r.name, type: r.type, target: "", min_severity: r.min_severity, aws_account_id: r.aws_account_id ?? "",
     opened: r.events.includes("opened"), escalated: r.events.includes("escalated"), enabled: r.enabled,
   });
 
@@ -52,7 +54,8 @@ export default function NotificationChannels() {
     if (!form.name.trim()) return setErr("Give the channel a name");
     if (!events.length) return setErr("Pick at least one event");
     if (!form.id && !form.target.trim()) return setErr("Enter the destination");
-    const body = { name: form.name.trim(), min_severity: form.min_severity, events, enabled: form.enabled };
+    const body = { name: form.name.trim(), min_severity: form.min_severity, events, enabled: form.enabled,
+      aws_account_id: form.aws_account_id ? Number(form.aws_account_id) : null };
     if (form.target.trim()) body.target = form.target.trim();
     setBusy(true);
     try {
@@ -111,6 +114,13 @@ export default function NotificationChannels() {
               <select className="ui-input" value={form.min_severity} onChange={e => setForm({ ...form, min_severity: e.target.value })}>
                 <option value="CRITICAL">Critical alerts only</option>
                 <option value="WARNING">Warning and critical alerts</option>
+              </select>
+            </label>
+            <label className="nc-field">
+              <span className="nc-label">Account or project</span>
+              <select className="ui-input" value={form.aws_account_id} onChange={e => setForm({ ...form, aws_account_id: e.target.value })}>
+                <option value="">All</option>
+                {accounts.map(a => <option key={a.id} value={a.id}>{a.account_name}</option>)}
               </select>
             </label>
             <div className="nc-checks" role="group" aria-label="When to send">

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { getLiveAccounts } from "../api/api";
-import { listTargets, listEvents, listFlows, listScans, requestScan, listHosts, setHostParent, createTarget, updateTarget, deleteTarget } from "../api/onprem";
+import { listTargets, listEvents, listFlows, listScans, listCollectors, requestScan, listHosts, setHostParent, createTarget, updateTarget, deleteTarget } from "../api/onprem";
 import { useAuth } from "../auth/AuthContext";
 import { KINDS, targetState, formatBps, buildMap } from "../utils/onpremView";
 import { PageHeader, Badge, FilterBar, DataTable, EmptyState, ConfirmDialog, Panel, SegmentedControl } from "../components/ui";
@@ -107,6 +107,30 @@ function SubnetScan({ projects, targets, onAdd }) {
   );
 }
 
+const since = seconds => seconds < 3600 ? `${Math.round(seconds / 60)} min`
+  : seconds < 86400 ? `${Math.round(seconds / 3600)} h` : `${Math.round(seconds / 86400)} days`;
+
+// One line per site that needs attention; a single quiet line when everything reports.
+function CollectorStatus({ projects, targets, collectors }) {
+  const problems = [];
+  let healthy = 0;
+  for (const p of projects) {
+    const mine = collectors.filter(c => c.aws_account_id === p.id);
+    const watched = targets.some(t => t.aws_account_id === p.id);
+    const live = mine.find(c => !c.silent);
+    if (live) {
+      healthy += 1;
+      if (live.outdated) problems.push({ id: p.id, tone: "is-warn", text: `${p.name}: collector is version ${live.version || "unknown"}, the latest is ${live.latest}. Update it from the setup guide.` });
+    } else if (mine.length) {
+      problems.push({ id: p.id, tone: "is-crit", text: `${p.name}: collector has sent nothing for ${since(mine[0].age_seconds)}. This site is not being monitored.` });
+    } else if (watched) {
+      problems.push({ id: p.id, tone: "is-crit", text: `${p.name}: no collector is installed, so its devices are not being checked.` });
+    }
+  }
+  if (!problems.length) return healthy ? <p className="op-hint">{healthy === 1 ? "Collector is" : `${healthy} collectors are`} reporting.</p> : null;
+  return <div>{problems.map(x => <p key={x.id} className={`op-note ${x.tone}`} role="status">{x.text}</p>)}</div>;
+}
+
 export default function OnPremMonitoring() {
   const { hasPermission } = useAuth();
   const canManage = hasPermission("hostagents.manage");
@@ -115,6 +139,7 @@ export default function OnPremMonitoring() {
   const [events, setEvents] = useState([]);
   const [flows, setFlows] = useState([]);
   const [hosts, setHosts] = useState([]);
+  const [collectors, setCollectors] = useState([]);
   const [filter, setFilter] = useState("");
   const [form, setForm] = useState(null);
   const [openPorts, setOpenPorts] = useState(null);
@@ -135,7 +160,8 @@ export default function OnPremMonitoring() {
       setTargets(rows); setLoadError("");
       listEvents().then(setEvents).catch(() => setEvents([]));
       listFlows().then(setFlows).catch(() => setFlows([]));
-      listHosts().then(setHosts).catch(() => setHosts([]));   // the rest of the page works without it
+      listHosts().then(setHosts).catch(() => setHosts([]));
+      listCollectors().then(setCollectors).catch(() => setCollectors([]));   // the rest of the page works without it
     } catch (e) {
       if (e?.status === 404) setOff(true); else setLoadError(e.detail || e.message);
     } finally {
@@ -259,6 +285,8 @@ export default function OnPremMonitoring() {
 
       {ready && (
         <>
+          <CollectorStatus projects={projects.filter(p => !filter || String(p.id) === filter)} targets={targets} collectors={collectors} />
+
           <SegmentedControl label="On-prem views" options={TABS} value={tab} onChange={setTab} />
 
           {tab === "devices" && (

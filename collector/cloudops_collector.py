@@ -30,7 +30,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 CONFIG_PATH = os.environ.get("CLOUDOPS_COLLECTOR_CONFIG", "/etc/cloudops-collector/config.json")
 INTERVAL = 60
 WORKERS = 20
@@ -1116,7 +1116,7 @@ def load_targets(config):
     """The hub's list, or the last one it gave while the hub is unreachable."""
     cache = os.path.join(STATE_DIR, "targets.json")
     try:
-        reply = hub_request(config, "/api/onprem/collector/targets", token=config["token"])
+        reply = hub_request(config, f"/api/onprem/collector/targets?version={VERSION}", token=config["token"])
         targets = reply["targets"]
         SCANS.pending.extend(reply.get("scans") or [])
     except urllib.error.HTTPError as exc:

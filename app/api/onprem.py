@@ -448,6 +448,9 @@ async def collector_targets(request: Request):
         cur.execute("SELECT id, kind, address, port, credential_profile FROM onprem_targets "
                     "WHERE aws_account_id = %s AND enabled = 1 ORDER BY id", (agent["aws_account_id"],))
         rows = cur.fetchall()
+        version = request.query_params.get("version", "")
+        if re.fullmatch(r"[0-9][0-9.]{0,20}", version):          # an upgraded file reports its new version
+            cur.execute("UPDATE host_agents SET agent_version = %s WHERE id = %s", (version, agent["host_agent_id"]))
         scans = claim_scan(cur, agent)
         _touch(cur, agent)
         return {"targets": rows, "scans": scans}
@@ -557,6 +560,38 @@ def list_scans(current_user: dict = Depends(require_permission("hostagents.view"
                 row["found"] = []
             out.append(row)
         return out
+    return _run(work)
+
+
+COLLECTOR_SILENT_SECONDS = 180
+
+
+def current_collector_version() -> str:
+    """The version this server hands out."""
+    import pathlib
+    source = pathlib.Path(__file__).resolve().parents[2] / COLLECTOR_DIR_NAME / "cloudops_collector.py"
+    try:
+        found = re.search(r'^VERSION = "([^"]+)"', source.read_text(), re.M)
+    except OSError:
+        return ""
+    return found.group(1) if found else ""
+
+
+@router.get("/collectors")
+def list_collectors(current_user: dict = Depends(require_permission("hostagents.view"))):
+    """Is each site's collector reporting, and is it up to date?"""
+    _require_enabled()
+    accessible = get_accessible_account_ids(current_user)
+    latest = current_collector_version()
+
+    def work(cur):
+        cur.execute("SELECT h.aws_account_id, h.hostname, h.agent_version AS version, "
+                    "TIMESTAMPDIFF(SECOND, COALESCE(h.last_seen_at, h.enrolled_at), UTC_TIMESTAMP()) AS age_seconds "
+                    "FROM host_agents h JOIN aws_accounts a ON a.id = h.aws_account_id AND a.provider = 'onprem' "
+                    "WHERE h.status = 'active' AND h.hostname LIKE 'collector-%' ORDER BY age_seconds")
+        return [dict(r, silent=r["age_seconds"] > COLLECTOR_SILENT_SECONDS,
+                     outdated=bool(latest and r["version"] != latest), latest=latest)
+                for r in cur.fetchall() if accessible is None or r["aws_account_id"] in accessible]
     return _run(work)
 
 

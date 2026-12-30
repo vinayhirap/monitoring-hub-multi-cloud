@@ -119,7 +119,8 @@ def build_message(event: str, a: dict) -> dict:
     # Absent when PRIORITY_ENABLED is off, in which case the message is exactly what it was.
     prio = a.get("priority") if a.get("priority") in (1, 2, 3, 4) else None
     prio_tag = f"P{prio} " if prio else ""
-    bits = [f"{prio_tag}{sev}: {a.get('metric_name', '')}", f"on {a.get('resource_id', '')}"]
+    bits = [f"{prio_tag}{sev}: {a.get('metric_label') or a.get('metric_name', '')}",
+            f"on {a.get('resource_name') or a.get('resource_id', '')}"]
     if a.get("account_name"):
         bits.append(f"({a['account_name']})")
     headline = f"[CloudOps] {title} - " + " ".join(bits)
