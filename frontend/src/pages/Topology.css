@@ -227,3 +227,8 @@
 .topo-list { display:flex; flex-direction:column; gap:10px; }
 .topo-list-label { position:static; cursor:default; }
 .topo-more { background:none; border:1px dashed var(--border-md); color:var(--accent); border-radius:var(--radius); padding:6px; font-size:12px; cursor:pointer; }
+
+.topo-tabs { display: flex; gap: 6px; margin-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
+.topo-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; cursor: pointer;
+  font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.topo-tabs button.is-active { color: var(--accent); border-bottom-color: var(--accent); }

@@ -94,3 +94,29 @@ export function buildLayout(allNodes, allEdges) {
 
   return { nodes, edges, columns, groups, unlinked: lanes(false), shelf: lanes(true) };
 }
+
+// Everything on the selected resource's path: all the way upstream (what leads to it) and all the way downstream
+// (what it leads to). Siblings are not included: picking one server does not light up the other servers behind the same
+// load balancer. A disk -> server attachment (Azure, GCP) is read as server -> disk, like AWS stores it.
+export function traceTree(edges, byType, start) {
+  const down = new Map(), up = new Map();
+  const add = (map, k, v) => { if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
+  for (const e of edges) {
+    let s = e.source_resource_id, t = e.target_resource_id;
+    if (e.relationship_type === "attached_to" && laneOf(byType(s)) > laneOf(byType(t))) [s, t] = [t, s];
+    add(down, s, { id: t, edge: e });
+    add(up, t, { id: s, edge: e });
+  }
+  const nodes = new Set([start]), used = new Set();
+  for (const map of [up, down]) {
+    const queue = [start], seen = new Set([start]);
+    while (queue.length) {
+      for (const { id, edge } of map.get(queue.shift()) || []) {
+        used.add(edge);
+        nodes.add(id);
+        if (!seen.has(id)) { seen.add(id); queue.push(id); }
+      }
+    }
+  }
+  return { nodes, edges: used };
+}

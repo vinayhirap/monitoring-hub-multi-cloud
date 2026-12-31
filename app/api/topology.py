@@ -27,6 +27,7 @@ from app.auth.permissions import require_permission
 from app.auth.authorization import get_accessible_account_ids
 from app.api.live_data import _get_db_account, _resource_scope_sql
 from app.topology_ids import match_id_case
+from app.netmap.service import get_network_map
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/topology", tags=["Topology"])
@@ -97,6 +98,28 @@ def get_topology(account_id: int, current_user: dict = Depends(require_permissio
         return {"nodes": nodes, "edges": edges}
     finally:
         cur.close(); conn.close()
+
+
+@router.get("/{account_id}/network")
+def get_network(account_id: int, refresh: bool = False,
+                current_user: dict = Depends(require_permission("resources.view"))):
+    """VPC / VNet map: subnets, route tables, gateways, security groups and what is attached where. Read from the cloud
+    on demand with Describe / List calls and cached for 10 minutes (app/netmap/service.py)."""
+    _require_account_access(account_id, current_user)
+    acc = _get_db_account(account_id)
+    conn = get_connection(); cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT resource_id, resource_type, name FROM resources WHERE aws_account_id = %s", (account_id,))
+        known = {r["resource_id"]: (r["resource_type"], r["name"]) for r in cur.fetchall()}
+    finally:
+        cur.close(); conn.close()
+    try:
+        return get_network_map(acc, known, refresh)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        logger.exception("Network map failed for account %s", account_id)
+        raise HTTPException(status_code=502, detail="Could not read the network from the cloud account")
 
 
 @router.post("/{account_id}/manual-edge")

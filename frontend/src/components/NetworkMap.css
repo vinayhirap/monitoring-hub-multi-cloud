@@ -1,0 +1,46 @@
+.nm { display: flex; flex-direction: column; gap: var(--space-4); }
+.nm-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 12px; color: var(--text-secondary); }
+.nm-legend { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
+.nm-dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; margin-left: 6px; }
+.nm-dot.nm-public { background: #f59e0b; }
+.nm-dot.nm-private { background: #10b981; }
+.nm-dot.nm-isolated { background: #64748b; }
+.nm-btn { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 4px 10px; cursor: pointer;
+  border-radius: 4px; background: var(--bg-card); border: 1px solid var(--border-md); color: var(--text-primary); }
+.nm-path { position: sticky; top: 0; z-index: 2; background: var(--bg-elevated); border: 1px solid var(--accent); border-radius: var(--radius);
+  padding: 10px 14px; font-size: 12px; max-height: 220px; overflow: auto; }
+.nm-path-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.nm-path .mono, .nm-path li { overflow-wrap: anywhere; }
+.nm-path-detail { color: var(--text-muted); margin-top: 2px; }
+.nm-path ul { margin: 6px 0 0 18px; line-height: 1.6; }
+.nm-vpc { border: 1px solid var(--border-md); border-radius: var(--radius-lg); padding: 14px; background: var(--bg-card); }
+.nm-vpc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 13px; }
+.nm-vpc-head span { font-size: 11px; color: var(--text-muted); }
+.nm-gateways { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.nm-gw, .nm-res, .nm-subnet, .nm-table { cursor: pointer; transition: opacity .15s, box-shadow .15s; }
+.nm-gw { display: flex; flex-direction: column; border: 1px solid var(--accent); border-radius: 6px; padding: 5px 10px; font-size: 11px; }
+.nm-gw small, .nm-res small { color: var(--text-muted); font-size: 10px; }
+.nm-zones { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; align-items: start; }
+.nm-zone { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.nm-zone-name, .nm-heading { font: 700 10px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+.nm-heading { margin: 14px 0 8px; }
+.nm-subnet { border: 1px solid var(--border-md); border-left: 4px solid #64748b; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.nm-subnet.nm-public { border-left-color: #f59e0b; }
+.nm-subnet.nm-private { border-left-color: #10b981; }
+.nm-subnet-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; overflow-wrap: anywhere; }
+.nm-subnet-meta { font-size: 10px; color: var(--text-muted); overflow-wrap: anywhere; }
+.nm-res { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; background: var(--bg-input); min-width: 0; }
+.nm-res svg { flex-shrink: 0; }
+.nm-res-text { display: flex; flex-direction: column; font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+.nm-loose { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin-top: 10px; }
+.nm-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; align-items: start; }
+.nm-table { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 11px; min-width: 0; }
+.nm-table table { width: 100%; margin-top: 4px; border-collapse: collapse; }
+.nm-table td { padding: 2px 4px 2px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; vertical-align: top; }
+.nm-rule { font-size: 10px; color: var(--text-secondary); padding-top: 3px; overflow-wrap: anywhere; }
+.nm-sgs summary { cursor: pointer; font-size: 12px; margin-top: 14px; margin-bottom: 8px; }
+.nm-tag { font-size: 9px; border: 1px solid var(--border-md); border-radius: 3px; padding: 0 5px; text-transform: uppercase; }
+.nm-on { box-shadow: 0 0 0 2px var(--accent); }
+.nm-picked { box-shadow: 0 0 0 3px var(--accent-purple); }
+.nm-off { opacity: .3; }
+.nm-vpc.nm-off { opacity: .45; }

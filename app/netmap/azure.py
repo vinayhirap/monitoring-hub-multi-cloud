@@ -1,0 +1,119 @@
+# app/netmap/azure.py
+"""Azure network map: VNets, subnets, route tables, NAT gateways, NSGs and what sits in each subnet. Management-plane
+list calls only. ARM ids are case-insensitive, so every reference is matched lower-cased."""
+from app.netmap.model import finish, new_map, new_vpc, resource
+
+
+def _low(obj):
+    return (getattr(obj, "id", None) or "").lower()
+
+
+def _tail(rid):
+    return str(rid).rstrip("/").split("/")[-1]
+
+
+def build(cred, subscription_id):
+    from azure.mgmt.compute import ComputeManagementClient
+    from azure.mgmt.network import NetworkManagementClient
+    from azure.mgmt.web import WebSiteManagementClient
+
+    out = new_map()
+    net = NetworkManagementClient(cred, subscription_id)
+
+    def safe(label, fn):
+        try:
+            return list(fn())
+        except Exception as e:
+            out["warnings"].append(f"{label}: {type(e).__name__}")
+            return []
+
+    tables = {_low(t): t for t in safe("Route tables", net.route_tables.list_all)}
+    nats = {_low(n): n for n in safe("NAT gateways", net.nat_gateways.list_all)}
+    nsgs = {_low(g): g for g in safe("Network security groups", net.network_security_groups.list_all)}
+    public_ips = {_low(p): p.ip_address for p in safe("Public IPs", net.public_ip_addresses.list_all)}
+
+    subnet_vpc, ids, internet_facing = {}, {}, set()
+    kinds = {"Internet": "igw", "VirtualNetworkGateway": "vgw", "VirtualAppliance": "appliance", "VnetLocal": "local", "None": "blackhole"}
+    for v in safe("Virtual networks", net.virtual_networks.list_all):
+        space = v.address_space.address_prefixes if v.address_space else []
+        vpc = new_vpc(v.id, v.name, ", ".join(space or []))
+        out["vpcs"].append(vpc)
+        used_tables, used_nsgs = set(), set()
+        for s in v.subnets or []:
+            subnet_vpc[_low(s)] = v.id
+            ids[_low(s)] = s.id
+            rt = tables.get(_low(s.route_table)) if s.route_table else None
+            nat = nats.get(_low(s.nat_gateway)) if s.nat_gateway else None
+            nsg = nsgs.get(_low(s.network_security_group)) if s.network_security_group else None
+            if nsg and nsg.id not in used_nsgs:
+                used_nsgs.add(nsg.id)
+                vpc["security_groups"].append({"id": nsg.id, "name": nsg.name, "rules": [
+                    f"{r.direction} {r.access} {r.protocol} {r.destination_port_range or ','.join(r.destination_port_ranges or [])} "
+                    f"from {r.source_address_prefix or ','.join(r.source_address_prefixes or [])}" for r in nsg.security_rules or []]})
+            # Azure has no explicit table for system routes: a subnet without one gets a per-subnet entry so the NAT
+            # gateway (attached to the subnet, not routed) still shows on its path.
+            routes = [{"destination": r.address_prefix, "target": r.next_hop_ip_address or r.next_hop_type,
+                       "target_kind": kinds.get(r.next_hop_type, "gateway"), "state": None} for r in (rt.routes or [])] if rt else []
+            if nat:
+                routes.append({"destination": "0.0.0.0/0", "target": nat.id, "target_kind": "natgw", "state": None})
+                if not any(g["id"] == nat.id for g in vpc["gateways"]):
+                    addresses = ", ".join(filter(None, (public_ips.get(_low(p)) for p in nat.public_ip_addresses or [])))
+                    vpc["gateways"].append({"id": nat.id, "kind": "natgw", "name": nat.name, "subnet_id": None, "detail": addresses})
+            table_id = None
+            if rt or nat:
+                table_id = f"{s.id}#routes"
+                if table_id not in used_tables:
+                    used_tables.add(table_id)
+                    vpc["route_tables"].append({"id": table_id, "name": rt.name if rt else f"{s.name} (NAT)", "main": False, "routes": routes})
+            cidr = s.address_prefix or ", ".join(s.address_prefixes or [])
+            vpc["subnets"].append({"id": s.id, "name": s.name, "cidr": cidr, "az": None, "route_table_id": table_id, "nacl_id": None,
+                                   "exposure": "private" if nat else None, "nsg_id": nsg.id if nsg else None})
+        for p in v.virtual_network_peerings or []:
+            remote = p.remote_virtual_network.id if p.remote_virtual_network else None
+            vpc["gateways"].append({"id": p.id, "kind": "peering", "name": p.name, "subnet_id": None,
+                                    "detail": f"to {_tail(remote)} ({p.peering_state})"})
+
+    def place(rid, rtype, name, subnet_refs, sg_refs=(), state=None, detail=None):
+        subnets = [ids.get(s.lower(), s) for s in subnet_refs if s]
+        vpc_id = next((subnet_vpc[s.lower()] for s in subnets if s.lower() in subnet_vpc), None)
+        subnet_nsgs = [s.get("nsg_id") for v in out["vpcs"] for s in v["subnets"] if s["id"] in subnets]
+        out["resources"].append(resource(rid, rtype, name, vpc_id, subnets, list(sg_refs) + subnet_nsgs, state, detail))
+
+    nics = safe("Network interfaces", net.network_interfaces.list_all)
+    vm_nics = {}
+    for n in nics:
+        if n.virtual_machine:
+            vm_nics.setdefault(n.virtual_machine.id.lower(), []).append(n)
+    for vm in safe("Virtual machines", ComputeManagementClient(cred, subscription_id).virtual_machines.list_all):
+        configs = [c for n in vm_nics.get(vm.id.lower(), []) for c in n.ip_configurations or []]
+        addresses = [c.private_ip_address for c in configs] + [public_ips.get(_low(c.public_ip_address)) for c in configs if c.public_ip_address]
+        internet_facing.update(c.subnet.id.lower() for c in configs if c.subnet and c.public_ip_address)
+        place(vm.id, "vm", vm.name, [c.subnet.id for c in configs if c.subnet],
+              [n.network_security_group.id for n in vm_nics.get(vm.id.lower(), []) if n.network_security_group],
+              detail=" / ".join(filter(None, addresses)))
+    for lb in safe("Load balancers", net.load_balancers.list_all):
+        place(lb.id, "load_balancer", lb.name, [f.subnet.id for f in lb.frontend_ip_configurations or [] if f.subnet])
+        for pool in lb.backend_address_pools or []:
+            for cfg in pool.backend_ip_configurations or []:
+                nic_id = cfg.id.lower().split("/ipconfigurations/")[0]
+                for n in nics:
+                    if _low(n) == nic_id and n.virtual_machine:
+                        out["links"].append({"source": lb.id, "target": n.virtual_machine.id, "label": "routes to"})
+    for gw in safe("Application gateways", net.application_gateways.list_all):
+        place(gw.id, "application_gateway", gw.name, [c.subnet.id for c in gw.gateway_ip_configurations or [] if c.subnet])
+    web = WebSiteManagementClient(cred, subscription_id)
+    for app in safe("App Service / Functions", web.web_apps.list):
+        subnet = getattr(app, "virtual_network_subnet_id", None)
+        place(app.id, "function_app" if "functionapp" in (app.kind or "") else "app_service", app.name, [subnet], state=app.state)
+
+    canonical = {r["id"].lower(): r["id"] for r in out["resources"]}
+    for link in out["links"]:
+        link["target"] = canonical.get(link["target"].lower(), link["target"])
+    # Azure gives a subnet outbound access without any route entry, so "no route" must not read as isolated.
+    for v in out["vpcs"]:
+        tables_by_id = {t["id"]: t for t in v["route_tables"]}
+        for s in v["subnets"]:
+            routes = tables_by_id.get(s["route_table_id"], {}).get("routes", [])
+            if not s["exposure"] and not any(r["destination"] == "0.0.0.0/0" for r in routes):
+                s["exposure"] = "public" if s["id"].lower() in internet_facing else "private"
+    return finish(out)

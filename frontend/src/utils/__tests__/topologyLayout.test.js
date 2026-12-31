@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildLayout } from "../topologyLayout.js";
+import { buildLayout, traceTree } from "../topologyLayout.js";
 
 const n = (resource_id, resource_type) => ({ resource_id, resource_type, name: resource_id });
 const e = (s, t) => ({ source_resource_id: s, target_resource_id: t });
@@ -26,4 +26,19 @@ test("unknown network_* types are plumbing, not compute; missing ends become gho
   const l = buildLayout([n("bastion", "network_bastionhosts"), n("d", "managed_disk")], [e("gone", "d")]);
   assert.equal(l.shelf[0].lane.key, "connectivity");
   assert.equal(at(l, "gone").ghost, true);
+});
+
+test("selecting a resource traces the whole path up and down, without siblings", () => {
+  const types = { waf: "wafv2", alb: "elb", a: "ec2", b: "ec2", da: "ebs", db: "ebs" };
+  const edges = [e("waf", "alb"), e("alb", "a"), e("alb", "b"), e("a", "da"), e("b", "db")];
+  const t = traceTree(edges, id => types[id], "a");
+  assert.deepEqual([...t.nodes].sort(), ["a", "alb", "da", "waf"]);
+  assert.equal(t.edges.size, 3);
+  assert.deepEqual([...traceTree(edges, id => types[id], "waf").nodes].sort(), ["a", "alb", "b", "da", "db", "waf"]);
+});
+
+test("a disk -> server attachment is read server -> disk", () => {
+  const types = { alb: "load_balancer", vm: "vm", d: "managed_disk" };
+  const edges = [e("alb", "vm"), { ...e("d", "vm"), relationship_type: "attached_to" }];
+  assert.deepEqual([...traceTree(edges, id => types[id], "alb").nodes].sort(), ["alb", "d", "vm"]);
 });

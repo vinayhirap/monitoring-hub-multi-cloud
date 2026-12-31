@@ -444,6 +444,10 @@ def _discover_account(account):
             cursor.close()
             conn.close()
 
+    # After the inventory is committed: what each Lambda is triggered by and uses.
+    from app.netmap.lambda_links import sync_lambda_links
+    sync_lambda_links(session, account, region)
+
     _reconcile_service_metrics(session, account, region)
 
 

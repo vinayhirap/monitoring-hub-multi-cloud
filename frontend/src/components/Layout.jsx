@@ -32,6 +32,7 @@ const NAV_ITEMS = [
   { group: "Overview", to: "/overview", label: "Overview", icon: OverviewIcon, roles: ["admin","editor","viewer"] },
   // Infrastructure (the per-account/region tree is injected live from the accounts index)
   { group: "Infrastructure", to: "/onboarding", label: "Account Onboarding", icon: OnboardIcon, roles: ["admin","editor"], perm: "accounts.onboard" },
+  { group: "Infrastructure", to: "/resources", label: "Resources", icon: ReportsIcon, roles: ["admin","editor","viewer"], perm: "resources.view" },
   { group: "Infrastructure", to: "/environments", label: "Environments", icon: EnvironmentsIcon, roles: ["admin","editor","viewer"], perm: "environments.view", envBadge: true },
   { group: "Infrastructure", to: "/host-agents", label: "Host Agents", icon: HostAgentsIcon, roles: ["admin","editor","viewer"], perm: "hostagents.view" },
   { group: "Infrastructure", to: "/onprem", label: "On-Prem Monitoring", icon: OnPremIcon, roles: ["admin","editor","viewer"], perm: "hostagents.view" },

@@ -128,6 +128,13 @@ export const getAuditLogs     = (limit=100) => apiFetch(`/api/audit-logs?limit=$
 
 // ── Topology / dependency graph (roadmap phase 4/7) ──────────────────────
 export const getTopology      = (accountId) => apiFetch(`/api/topology/${accountId}`);
+export const getNetworkMap    = (accountId, refresh = false) =>
+  apiFetch(`/api/topology/${accountId}/network${refresh ? "?refresh=true" : ""}`);
+const queryString = params => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== "" && v != null)).toString();
+export const securityReportUrl  = (params) => `/api/security-findings/report?${queryString(params)}`;
+export const getInventory       = (params) => apiFetch(`/api/inventory?${queryString(params)}`);
+export const getInventoryAccounts = () => apiFetch("/api/inventory/accounts");
+export const inventoryReportUrl = (params) => `/api/inventory/report?${queryString(params)}`;
 export const addManualEdge    = (accountId, sourceId, targetId, relationshipType="depends_on") =>
   apiFetch(`/api/topology/${accountId}/manual-edge`, {
     method: "POST",

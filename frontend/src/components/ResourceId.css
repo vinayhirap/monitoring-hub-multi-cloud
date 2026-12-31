@@ -1,0 +1,4 @@
+.rid { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.rid-name { font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.rid-full { font-family: var(--font-mono); font-size: 11px; line-height: 1.45; color: var(--text-secondary); word-break: break-all; white-space: normal; }
+.rid-copy { background: none; border: 0; padding: 0; font-size: 10px; font-weight: 600; color: var(--accent); cursor: pointer; }

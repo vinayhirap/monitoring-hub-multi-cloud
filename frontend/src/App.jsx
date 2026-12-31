@@ -37,6 +37,7 @@ const SecurityFindings = lazyWithRetry(() => import("./pages/SecurityFindings"))
 const MaintenanceWindows = lazyWithRetry(() => import("./pages/MaintenanceWindows"));
 const Search = lazyWithRetry(() => import("./pages/Search"));
 const Reports = lazyWithRetry(() => import("./pages/Reports"));
+const ResourceInventory = lazyWithRetry(() => import("./pages/ResourceInventory"));
 const StatusPageAdmin = lazyWithRetry(() => import("./pages/StatusPageAdmin"));
 const StatusPagePublic = lazyWithRetry(() => import("./pages/StatusPagePublic"));
 
@@ -105,6 +106,7 @@ const ROUTE_ACCESS = {
   "host-agents":         { roles: ["admin","editor","viewer"], perm: "hostagents.view" },
   "synthetic-checks":    { roles: ["admin","editor","viewer"], perm: "synthetic.view" },
   "slos":                { roles: ["admin","editor","viewer"], perm: "slo.view" },
+  "resources":           { roles: ["admin","editor","viewer"], perm: "resources.view" },
   "security-findings":   { roles: ["admin","editor","viewer"], perm: "security.view" },
   "maintenance-windows": { roles: ["admin","editor","viewer"], perm: "maintenance.view" },
   "search":              { roles: ["admin","editor","viewer"], perm: "search.query" },
@@ -160,6 +162,7 @@ function AppRoutes() {
         <Route path="onprem"                    element={<RequireAccess path="onprem"><OnPremMonitoring /></RequireAccess>} />
         <Route path="synthetic-checks"          element={<RequireAccess path="synthetic-checks"><SyntheticChecks /></RequireAccess>} />
         <Route path="slos"                      element={<RequireAccess path="slos"><Slos /></RequireAccess>} />
+        <Route path="resources"                 element={<RequireAccess path="resources"><ResourceInventory /></RequireAccess>} />
         <Route path="security-findings"         element={<RequireAccess path="security-findings"><SecurityFindings /></RequireAccess>} />
         <Route path="maintenance-windows"       element={<RequireAccess path="maintenance-windows"><MaintenanceWindows /></RequireAccess>} />
         {/* <Route path="deploy-risk"               element={<DeployRisk />} /> */}

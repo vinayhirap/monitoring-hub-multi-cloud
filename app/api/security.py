@@ -23,6 +23,7 @@ instead of leaving "go find this yourself in AWS/Azure/GCP" implicit.
 """
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from app import export_reports
 from app.db import get_connection
 from app.auth.permissions import require_permission
 from app.auth.authorization import get_accessible_account_ids
@@ -137,6 +138,39 @@ def list_findings(
         return cursor.fetchall()
     finally:
         cursor.close(); conn.close()
+
+
+@router.get("/report")
+def findings_report(
+    format: str = Query("pdf", pattern="^(pdf|csv)$"),
+    status: str = Query("open", pattern="^(open|resolved|all)$"),
+    severity: str = Query(None, pattern="^(HIGH|MEDIUM|LOW)$"),
+    account_id: int = Query(None),
+    check_id: str = Query(None, max_length=80),
+    q: str = Query(None, max_length=200),
+    current_user: dict = Depends(require_permission("security.view")),
+):
+    """CSV / PDF of the findings on screen, grouped by account. Same scoping and filters as the list."""
+    rows = list_findings(status=status, severity=severity, account_id=account_id, limit=5000, offset=0,
+                         response=None, current_user=current_user)
+    if check_id:
+        rows = [r for r in rows if r["check_id"] == check_id]
+    if q and q.strip():
+        needle = q.strip().lower()
+        rows = [r for r in rows if needle in " ".join(str(v or "") for v in (
+            r.get("resource_id"), r.get("account_name"), r.get("description"),
+            export_reports.CHECK_LABELS.get(r["check_id"], r["check_id"]))).lower()]
+    scope = (rows[0]["account_name"] if rows else "Selected account") if account_id is not None else "All accounts"
+    filters = ", ".join(p for p in (f"status {status}", f"severity {severity}" if severity else None,
+                                    export_reports.CHECK_LABELS.get(check_id, check_id) if check_id else None,
+                                    f'search "{q}"' if q else None) if p)
+    if format == "csv":
+        body, media = ("\ufeff" + export_reports.findings_csv(rows)).encode("utf-8"), "text/csv; charset=utf-8"
+    else:
+        body, media = export_reports.findings_pdf(rows, scope_label=scope, filter_label=filters), "application/pdf"
+    name = export_reports.export_filename("Security-Findings", scope, format)
+    return Response(content=body, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
 @router.get("/accounts")

@@ -17,11 +17,13 @@ import { useState, useEffect, useCallback } from "react";
 import { assertHttpUrl } from "../utils/safeUrl";
 import {
   getSecurityFindings, getSecurityFindingsSummary,
-  getSecurityFindingsAccounts, getSecurityFindingConsoleUrl,
+  getSecurityFindingsAccounts, getSecurityFindingConsoleUrl, securityReportUrl,
 } from "../api/api";
 import { useTimezone } from "../contexts/TimezoneContext";
 import { ShieldIcon, AlertOctagonIcon, ExternalLinkIcon } from "../components/icons";
 import "./SecurityFindings.css";
+import DownloadButton from "../components/DownloadButton";
+import ResourceId from "../components/ResourceId";
 import { formatStamp, formatDay, zoneLabel } from "../utils/timeFormat";
 import { filterFindings, paginate, checkTypes } from "../utils/findingsView";
 
@@ -174,6 +176,15 @@ export default function SecurityFindings() {
           <span className="bar-icon">▐</span>
           <span className="bar-title">FINDINGS</span>
           <span className="bar-count">{filtered.length === findings.length ? findings.length : `${filtered.length} of ${findings.length}`}</span>
+          <span className="sec-downloads">
+            {["pdf", "csv"].map(format => (
+              <DownloadButton key={format} className="btn-console-sec" fallbackName={`CloudOps-Security-Findings.${format}`}
+                title={`${accountId ? "This account" : "All accounts, grouped by account"}, with the filters above`}
+                path={securityReportUrl({ format, status, severity, account_id: accountId, check_id: checkId, q: q.trim() })}>
+                Download {format.toUpperCase()}
+              </DownloadButton>
+            ))}
+          </span>
         </div>
 
         {loading ? (
@@ -203,7 +214,7 @@ export default function SecurityFindings() {
                     <div className="sec-title">{CHECK_LABELS[f.check_id] || f.check_id}</div>
                     <div className="sec-desc">{f.description}</div>
                   </td>
-                  <td className="mono sec-resource" data-label="Resource">{f.resource_id}</td>
+                  <td className="sec-resource" data-label="Resource"><ResourceId id={f.resource_id} /></td>
                   <td data-label="Account">
                     <div>{f.account_name}</div>
                     <ProviderBadge provider={f.account_provider} />

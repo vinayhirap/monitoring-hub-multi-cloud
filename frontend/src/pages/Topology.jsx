@@ -10,7 +10,8 @@ import { CloudServiceIcon } from "../components/cloud-icons";
 import {
   AlertTriangleIcon, TrashIcon, PlusIcon, InfoIcon, ExternalLinkIcon, XIcon,
 } from "../components/icons";
-import { buildLayout, laneOf, LANES } from "../utils/topologyLayout";
+import { buildLayout, laneOf, LANES, traceTree } from "../utils/topologyLayout";
+import NetworkMap from "../components/NetworkMap";
 import "./Topology.css";
 
 const NODE_W = 208, NODE_H = 60, COL_GAP = 72, ROW_GAP = 12, GROUP_GAP = 26, PAD = 16;
@@ -67,7 +68,7 @@ function NodeCard({ node, active, dimmed, pinned, onHover, onLeave, onSelect, pr
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(); }
       }}
-      title={`${node.name || node.resource_id}\n${pinned ? "Click to clear selection" : "Click to trace its connections"}`}
+      title={`${node.name || node.resource_id}\n${pinned ? "Click to clear selection" : "Click to trace its full path"}`}
     >
       <span className="topo-node-icon">
         {isGhost
@@ -156,6 +157,7 @@ export default function Topology() {
   }, [id]);
 
   const [expanded, setExpanded] = useState({});
+  const [view, setView] = useState("path");           // path | network
 
   const layout = useMemo(() => {
     if (!data) return null;
@@ -180,11 +182,10 @@ export default function Topology() {
   const provider = account?.provider || "aws";
 
   const activeId = pinnedId ?? hoveredId;
-  const isEdgeActive = (e) => activeId && (e.source_resource_id === activeId || e.target_resource_id === activeId);
-  const isNodeActive = (rid) => activeId && (activeId === rid || layout.edges.some(e =>
-    (e.source_resource_id === activeId && e.target_resource_id === rid) ||
-    (e.target_resource_id === activeId && e.source_resource_id === rid)
-  ));
+  const types = new Map(layout.nodes.map(n => [n.resource_id, n.resource_type]));
+  const tree = activeId ? traceTree(layout.edges, rid => types.get(rid) || "unknown", activeId) : null;
+  const isEdgeActive = (e) => !!tree && tree.edges.has(e);
+  const isNodeActive = (rid) => !!tree && tree.nodes.has(rid);
 
   const handleAddEdge = async (e) => {
     e.preventDefault();
@@ -276,7 +277,7 @@ export default function Topology() {
             <span className="topo-refresh-label">Auto-refresh</span>
           </label>
           <button className="topo-btn-back" onClick={() => navigate(`/accounts/${id}/services`)}>← Back to Services</button>
-          {canManage && (
+          {canManage && view === "path" && (
             <button className="c-btn-primary" onClick={() => setAddingEdge(v => !v)}>
               <PlusIcon size={13} /> {addingEdge ? "Cancel" : "Add dependency"}
             </button>
@@ -284,6 +285,19 @@ export default function Topology() {
         </div>
       </div>
 
+      <div className="topo-tabs" role="tablist">
+        {[["path", "Request path"], ["network", "Network map"]].map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={view === key} className={view === key ? "is-active" : ""}
+                  onClick={() => setView(key)}>{label}</button>
+        ))}
+      </div>
+
+      {view === "network" && (
+        <NetworkMap key={id} accountId={id} provider={provider}
+                    onOpen={r => navigate(`/accounts/${id}/${r.type}?resource=${encodeURIComponent(r.id)}`)} />
+      )}
+
+      {view === "path" && <>
       {addingEdge && canManage && (
         <form className="topo-add-form" onSubmit={handleAddEdge}>
           <div className="topo-field">
@@ -382,7 +396,7 @@ export default function Topology() {
           <div className="topo-legend">
             <span><i className="topo-legend-line topo-legend-auto" /> Auto-detected</span>
             <span><i className="topo-legend-line topo-legend-manual" /> Manually declared</span>
-            <span className="topo-legend-hint">Click a resource to trace its connections</span>
+            <span className="topo-legend-hint">Click a resource to trace its full path, start to end</span>
             {pinnedId && (
               <button className="topo-legend-clear" onClick={() => setPinnedId(null)}>
                 <XIcon size={11} /> Clear selection
@@ -428,6 +442,7 @@ export default function Topology() {
           ))}
         </div>
       )}
+      </>}
     </div>
   );
 }

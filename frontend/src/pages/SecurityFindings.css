@@ -56,7 +56,8 @@
 .sec-table tr:last-child td { border-bottom: none; }
 .sec-table tr:hover td { background: rgba(43,179,172,.04); }
 .sec-table .mono { font-family: var(--font-mono); color: var(--text-secondary); }
-.sec-resource { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec-resource { min-width: 220px; max-width: 340px; }
+.sec-downloads { margin-left: auto; display: inline-flex; gap: 8px; align-items: center; }
 
 .sec-title { font-weight: 600; margin-bottom: 3px; }
 .sec-desc { font-size: 12px; color: var(--text-muted); line-height: 1.5; max-width: 420px; }
