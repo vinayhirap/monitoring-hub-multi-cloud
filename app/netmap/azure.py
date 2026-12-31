@@ -55,7 +55,9 @@ def build(cred, subscription_id):
             routes = [{"destination": r.address_prefix, "target": r.next_hop_ip_address or r.next_hop_type,
                        "target_kind": kinds.get(r.next_hop_type, "gateway"), "state": None} for r in (rt.routes or [])] if rt else []
             if nat:
-                routes.append({"destination": "0.0.0.0/0", "target": nat.id, "target_kind": "natgw", "state": None})
+                # A custom 0.0.0.0/0 route to an appliance or VPN gateway wins over the subnet's NAT gateway.
+                if not any(r["destination"] == "0.0.0.0/0" and r["target_kind"] in ("appliance", "vgw", "blackhole") for r in routes):
+                    routes.append({"destination": "0.0.0.0/0", "target": nat.id, "target_kind": "natgw", "state": None})
                 if not any(g["id"] == nat.id for g in vpc["gateways"]):
                     addresses = ", ".join(filter(None, (public_ips.get(_low(p)) for p in nat.public_ip_addresses or [])))
                     vpc["gateways"].append({"id": nat.id, "kind": "natgw", "name": nat.name, "subnet_id": None, "detail": addresses})
