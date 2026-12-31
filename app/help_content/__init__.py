@@ -40,6 +40,7 @@ COVERAGE = {
     "WAF / Shield / GuardDuty": "waf-shield-guardduty",
     "Security findings": "security-findings",
     "Host agents (install, add services, readings in Settings)": "host-agents",
+    "Resources list and download": "resource-inventory",
     "Topology": "topology",
     "On-Prem monitoring and site collector": "onprem-monitoring",
     "Reading metric charts": "metric-charts",
@@ -72,7 +73,7 @@ def all_sections():
         concepts.priority(), concepts.metrics_polling(), concepts.thresholds(), concepts.alerts(),
         features.incidents(), features.escalation(), features.notifications(), extras.cost_jump_alert(), features.status_page(),
         features.slos(), features.synthetic(), features.maintenance(), features.waf(), features.security(),
-        features.topology(), host_agents.host_agents(), onprem.monitoring(), onprem.collector(), concepts.metric_charts(), features.search(), extras.explain_ai(), features.reports(), features.email_center(), features.audit(), features.settings(),
+        features.resources(), features.topology(), host_agents.host_agents(), onprem.monitoring(), onprem.collector(), concepts.metric_charts(), features.search(), extras.explain_ai(), features.reports(), features.email_center(), features.audit(), features.settings(),
         features.access(), features.rbac_admin(), concepts.polling_admin(), extras.server_settings(), extras.deploy_events(), concepts.api_cost(), concepts.api_actual_cost(),
     ]
     tail = [features.glossary(), features.faq()]
