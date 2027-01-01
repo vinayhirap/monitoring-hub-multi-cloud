@@ -18,6 +18,7 @@ def build(cred, subscription_id):
     from azure.mgmt.web import WebSiteManagementClient
 
     out = new_map()
+    out["storage_links"] = []       # VM -> managed disk: for the Application flow view, not drawn on the network map
     net = NetworkManagementClient(cred, subscription_id)
 
     def safe(label, fn):
@@ -82,14 +83,31 @@ def build(cred, subscription_id):
         out["resources"].append(resource(rid, rtype, name, vpc_id, subnets, list(sg_refs) + subnet_nsgs, state, detail, public))
 
     nics = safe("Network interfaces", net.network_interfaces.list_all)
-    vm_nics = {}
+    vm_nics, nic_vm, ip_vm = {}, {}, {}
     for n in nics:
         if n.virtual_machine:
             vm_nics.setdefault(n.virtual_machine.id.lower(), []).append(n)
+            nic_vm[_low(n)] = n.virtual_machine.id
+            for c in n.ip_configurations or []:
+                ip_vm[c.private_ip_address] = n.virtual_machine.id
+    fqdn_backends = []          # (gateway id, host name): resolved once the web apps are known
+
+    def route(source, ip_configs=(), addresses=()):
+        """Load balancer / application gateway -> what its backend pool points at, by NIC, private IP or host name."""
+        targets = [nic_vm.get(c.id.lower().split("/ipconfigurations/")[0]) for c in ip_configs or []]
+        for a in addresses or []:
+            if getattr(a, "ip_address", None):
+                targets.append(ip_vm.get(a.ip_address))
+            elif getattr(a, "fqdn", None):
+                fqdn_backends.append((source, a.fqdn.lower()))
+        out["links"] += [{"source": source, "target": t, "label": "routes to"} for t in targets if t]
     for vm in safe("Virtual machines", ComputeManagementClient(cred, subscription_id).virtual_machines.list_all):
         configs = [c for n in vm_nics.get(vm.id.lower(), []) for c in n.ip_configurations or []]
         addresses = [c.private_ip_address for c in configs] + [public_ips.get(_low(c.public_ip_address)) for c in configs if c.public_ip_address]
         internet_facing.update(c.subnet.id.lower() for c in configs if c.subnet and c.public_ip_address)
+        profile = getattr(vm, "storage_profile", None)
+        disks = [getattr(profile, "os_disk", None)] + list(getattr(profile, "data_disks", None) or [])
+        out["storage_links"] += [(vm.id, d.managed_disk.id) for d in disks if getattr(d, "managed_disk", None) and d.managed_disk.id]
         place(vm.id, "vm", vm.name, [c.subnet.id for c in configs if c.subnet],
               [n.network_security_group.id for n in vm_nics.get(vm.id.lower(), []) if n.network_security_group],
               detail=" / ".join(filter(None, addresses)), public=any(c.public_ip_address for c in configs))
@@ -99,15 +117,14 @@ def build(cred, subscription_id):
         place(lb.id, "load_balancer", lb.name, [f.subnet.id for f in fronts if f.subnet],
               detail="internet-facing" if public else "internal", public=public)
         for pool in lb.backend_address_pools or []:
-            for cfg in pool.backend_ip_configurations or []:
-                nic_id = cfg.id.lower().split("/ipconfigurations/")[0]
-                for n in nics:
-                    if _low(n) == nic_id and n.virtual_machine:
-                        out["links"].append({"source": lb.id, "target": n.virtual_machine.id, "label": "routes to"})
+            route(lb.id, pool.backend_ip_configurations, getattr(pool, "load_balancer_backend_addresses", None))
     for gw in safe("Application gateways", net.application_gateways.list_all):
         public = any(getattr(f, "public_ip_address", None) for f in getattr(gw, "frontend_ip_configurations", None) or [])
         place(gw.id, "application_gateway", gw.name, [c.subnet.id for c in gw.gateway_ip_configurations or [] if c.subnet],
               detail="internet-facing" if public else "internal", public=public)
+        for pool in getattr(gw, "backend_address_pools", None) or []:
+            route(gw.id, getattr(pool, "backend_ip_configurations", None), getattr(pool, "backend_addresses", None))
+
     def ip_subnets(item):
         return [c.subnet.id for c in item.ip_configurations or [] if c.subnet]
 
@@ -141,6 +158,8 @@ def build(cred, subscription_id):
     for app in safe("App Service / Functions", web.web_apps.list):
         subnet = getattr(app, "virtual_network_subnet_id", None)
         place(app.id, "function_app" if "functionapp" in (app.kind or "") else "app_service", app.name, [subnet], state=app.state)
+        host = (getattr(app, "default_host_name", None) or "").lower()
+        out["links"] += [{"source": source, "target": app.id, "label": "routes to"} for source, fqdn in fqdn_backends if fqdn == host]
 
     canonical = {r["id"].lower(): r["id"] for r in out["resources"]}
     for link in out["links"]:

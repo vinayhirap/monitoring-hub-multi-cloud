@@ -175,6 +175,8 @@ def topology():
         ul(["Automatic: ALB target health, and which AWS web ACL (WAF) protects which load balancer, plus relationships found by discovery.",
             "Lambda: triggers come from the function's resource policy. Uses links are inferred from its environment variables, so a "
             "connection string kept in a secrets store does not show.",
+            "Azure, after discovery: load balancer and application gateway to their backends, private endpoint to its service, "
+            "virtual machine to its disks.",
             "Manual: Add dependency, for links no cloud API reveals. Adding and deleting need topology.manage.",
             "A dashed card is a resource that is linked but was never discovered. Run discovery again or check the discovery logs."]),
         h("Using it"),

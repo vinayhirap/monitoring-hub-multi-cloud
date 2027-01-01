@@ -189,6 +189,10 @@ class AzureProvider(CloudProvider):
                     continue
                 counts = discover_account_resources(account, secret)
 
+                # Links for the Application flow view (load balancer -> VM, VM -> disk, private endpoint -> service).
+                from app.netmap.azure_links import sync_azure_links
+                sync_azure_links(account, secret)
+
                 # Additive metric auto-enable — mirrors AWS's discovery/
                 # runner.py reconciliation. Azure has no Tagging-API-style
                 # limitation: these counts come straight from real ARM SDK

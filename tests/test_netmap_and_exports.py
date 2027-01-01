@@ -7,6 +7,7 @@ from app.netmap.aws import build, parse_route
 from app.netmap.model import exposure
 from app.cloud_catalog import describe
 from app import inventory_details
+from app.netmap import azure_links
 
 LONG_ID = ("/subscriptions/1b2c3d4e-1111-2222-3333-444455556666/resourceGroups/rg-production-central-india/providers/"
            "Microsoft.Network/networkSecurityGroups/nsg-application-tier-frontend-01")
@@ -125,3 +126,11 @@ def test_details_collector_records_what_it_can_and_names_what_it_cannot():
     assert rows[("logs", "/a")]["config"] == "never expires, 2.0 KB stored"
     assert rows[("logs", "/a")]["created"] == "2025-01-09"
     assert any(f.startswith("ec2:") for f in failed)
+
+
+def test_azure_links_use_stored_ids_and_skip_ends_that_were_not_discovered():
+    netmap = {"links": [{"source": "/S/lb", "target": "/S/VM1", "label": "routes to"},
+                        {"source": "/S/pe", "target": "/S/missing", "label": "private link to"}],
+              "storage_links": [("/S/VM1", "/S/Disk1")]}
+    assert azure_links.edges(netmap, ["/s/lb", "/s/vm1", "/s/disk1", "/s/pe"]) == {
+        "routes_to": [("/s/lb", "/s/vm1")], "attached_disk": [("/s/vm1", "/s/disk1")]}
