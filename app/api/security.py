@@ -188,7 +188,7 @@ def findings_report(
             export_reports.CHECK_LABELS.get(r["check_id"], r["check_id"]))).lower()]
     _enrich(rows)
     scope = (rows[0]["account_name"] if rows else "Selected account") if account_id is not None else "All accounts"
-    filters = ", ".join(p for p in (f"status {status}", f"severity {severity}" if severity else None,
+    filters = ", ".join(p for p in (f"Status: {status.title()}", f"Severity: {severity.title()}" if severity else None,
                                     export_reports.CHECK_LABELS.get(check_id, check_id) if check_id else None,
                                     f'search "{q}"' if q else None) if p)
     prepared_by = current_user.get("username") or current_user.get("email") or ""

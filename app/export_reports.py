@@ -48,7 +48,15 @@ _LABEL_FILL = (238, 242, 247)
 _SEV_COLORS = {"HIGH": (214, 62, 62), "MEDIUM": (196, 130, 30), "LOW": (110, 124, 150)}
 
 
-def check_info(check_id):
+# A port such as 80 or 443 open to everyone is often intended, so LOW is not told to close SSH / RDP.
+_LOW_PORT_CHECKS = {"sg_open_to_world", "azure_nsg_open_to_world", "gcp_firewall_open_to_world"}
+_LOW_PORT_ACTION = "Confirm these ports are meant to be public (for example web ports on a load balancer); otherwise limit the source."
+
+
+def check_info(check_id, severity=None):
+    if check_id in _LOW_PORT_CHECKS and str(severity or "").upper() == "LOW":
+        title, service, _ = CHECKS[check_id]
+        return title, service, _LOW_PORT_ACTION
     return CHECKS.get(check_id) or (str(check_id or "").replace("_", " ").capitalize(), "", "Review and remediate.")
 
 
@@ -99,7 +107,7 @@ def _cloud(row) -> str:
 def _finding_rows(rows) -> list:
     out = []
     for r in rows:
-        title, service, action = check_info(r.get("check_id"))
+        title, service, action = check_info(r.get("check_id"), r.get("severity"))
         out.append([r.get("account_name"), r.get("account_ref") or "", _cloud(r),
                     str(r.get("severity") or "").title(), title, service,
                     r.get("resource_name") or _short_name(r.get("resource_id")), r.get("resource_id"),
@@ -211,7 +219,7 @@ def _details_block(pdf, details):
 
 
 def _group_label(pdf, text, note=None):
-    kit.ensure_room(pdf, 28)
+    kit.ensure_room(pdf, 44)   # heading, table header and a four-line first row stay together
     pdf.set_x(kit.MARGIN)
     pdf.set_font("Helvetica", "B", 9.5)
     pdf.set_text_color(*kit.NAVY)
@@ -270,7 +278,7 @@ def findings_pdf(rows, *, scope_label: str, filter_label: str, prepared_by: str 
     by_check = sorted(_group(rows, lambda r: (r.get("severity"), r.get("check_id"))).items(), key=order)
     kit.section_header(pdf, "What needs attention")
     _wrap_table(pdf, ["Severity", "Finding", "Count", "Recommended action"], (20, 72, 16, 159),
-                [[(str(sev).title(), _SEV_COLORS.get(sev, kit.INK)), check_info(check)[0], str(len(items)), check_info(check)[2]]
+                [[(str(sev).title(), _SEV_COLORS.get(sev, kit.INK)), check_info(check)[0], str(len(items)), check_info(check, sev)[2]]
                  for (sev, check), items in by_check], centred=("Count",))
     accounts = sorted(_group(rows, lambda r: r.get("account_name") or "").items())
     if len(accounts) > 1:
@@ -294,7 +302,7 @@ def findings_pdf(rows, *, scope_label: str, filter_label: str, prepared_by: str 
             if not part:
                 break
             shown += len(part)
-            title, _service, action = check_info(check)
+            title, _service, action = check_info(check, severity)
             _group_label(pdf, f"{str(severity).title()}  |  {title}  ({len(items)})", action)
             headers = ["Resource", "Region", "Details", "First detected", "Days open"]
             widths = [84, 34, 100, 29, 20]
@@ -352,7 +360,7 @@ def inventory_pdf(rows, *, scope_label: str, filter_label: str, prepared_by: str
             shown += len(part)
             _group_label(pdf, f"{service}  ({len(items)})")
             _wrap_table(pdf, ["Resource", "Type", "Region", "Status", "Configuration", "Created", "Tagged"],
-                        (86, 30, 34, 22, 60, 21, 14),
+                        (84, 30, 34, 22, 59, 20, 18),
                         [[_resource_cell(r.get("name"), r.get("resource_id")), r.get("kind"), r.get("region_name"),
                           r.get("status"), r.get("config") or "-", r.get("created") or "-", r.get("tagged") or "-"]
                          for r in part], centred=("Status", "Created", "Tagged"))

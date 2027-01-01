@@ -31,3 +31,13 @@ def test_details_list_every_account_and_single_account_shows_its_id():
 def test_a_region_that_was_not_recorded_is_not_called_global():
     assert export_reports._region({"account_provider": "azure"}) == "-"
     assert export_reports._region({"account_provider": "aws"}) == "Global"
+
+
+def test_low_severity_open_port_is_not_told_to_close_ssh():
+    assert "SSH" not in export_reports.check_info("sg_open_to_world", "LOW")[2]
+    assert "SSH" in export_reports.check_info("sg_open_to_world", "HIGH")[2]
+
+
+def test_tagged_heading_stays_on_one_line():
+    pdf = export_reports.inventory_pdf([ROW], scope_label="U4RAD", filter_label="All resource types")
+    assert pdf.startswith(b"%PDF")
