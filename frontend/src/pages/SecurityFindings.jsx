@@ -29,12 +29,12 @@ import { filterFindings, paginate, checkTypes } from "../utils/findingsView";
 
 const CHECK_LABELS = {
   s3_bucket_public: "Public S3 bucket",
-  sg_open_to_world: "Security group open to internet",
+  sg_open_to_world: "Security group open to the internet",
   ebs_unencrypted: "Unencrypted EBS volume",
   ebs_unattached: "Unattached EBS volume (billed, idle)",
   iam_user_no_mfa: "IAM user without MFA",
   iam_stale_access_key: "Stale IAM access key",
-  azure_nsg_open_to_world: "NSG open to internet",
+  azure_nsg_open_to_world: "Network security group open to the internet",
   azure_storage_public_access: "Storage account allows public blob access",
   azure_storage_insecure_transport: "Storage account allows unencrypted (HTTP) access",
   gcp_firewall_open_to_world: "Firewall rule open to internet",
@@ -177,11 +177,11 @@ export default function SecurityFindings() {
           <span className="bar-title">FINDINGS</span>
           <span className="bar-count">{filtered.length === findings.length ? findings.length : `${filtered.length} of ${findings.length}`}</span>
           <span className="sec-downloads">
-            {["pdf", "csv"].map(format => (
+            {["pdf", "xlsx", "csv"].map(format => (
               <DownloadButton key={format} className="btn-console-sec" fallbackName={`CloudOps-Security-Findings.${format}`}
                 title={`${accountId ? "This account" : "All accounts, grouped by account"}, with the filters above`}
                 path={securityReportUrl({ format, status, severity, account_id: accountId, check_id: checkId, q: q.trim() })}>
-                Download {format.toUpperCase()}
+                Download {format === "xlsx" ? "Excel" : format.toUpperCase()}
               </DownloadButton>
             ))}
           </span>

@@ -96,3 +96,6 @@
 .nm-picked { box-shadow: 0 0 0 3px var(--accent-purple); }
 .nm-off { opacity: .35; }
 .nm-subnet.nm-off .nm-off { opacity: 1; }
+
+/* Keeps each Internet marker visibly with the network below it. */
+.nm-vpc + .nm-vpc { margin-top: 28px; }

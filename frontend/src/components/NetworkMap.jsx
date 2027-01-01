@@ -22,7 +22,7 @@ const TIERS = [
   ["private", "Private tier", "Not reachable from the internet; outbound through NAT or a private route"],
   ["isolated", "Isolated tier", "No route out of the network"],
 ];
-const PROVIDER_WORDS = { azure: { network: "VNet", tierNote: { public: "Holds a resource with a public IP, or routes to the internet", private: "No public IP; outbound through NAT, a firewall or Azure's system route" } } };
+const PROVIDER_WORDS = { azure: { network: "VNet", tierNote: { public: "Holds a resource with a public IP, or routes to the internet", private: "Subnet is not exposed to the internet. A resource marked Public, such as Bastion, has its own public IP" } } };
 
 // Arrows are written straight into the SVG after layout: their positions come from the drawn boxes.
 function useFlowLines(canvas, svg, edges) {
@@ -165,8 +165,8 @@ export default function NetworkMap({ accountId, provider, onOpen }) {
             <span className="nm-kind">{words.network}</span><b>{v.name}</b><span className="nm-cidr">{v.cidr}</span>
             {v.is_default && <span className="nm-tag">default</span>}
             <span className="nm-counts">
-              {count("public")} public · {count("private")} private{count("isolated") ? ` · ${count("isolated")} isolated` : ""} subnets
-              {byZone ? ` · ${zones.length} zones` : ""} · {inVpc(v).length} resources
+              Subnets: {count("public")} public · {count("private")} private{count("isolated") ? ` · ${count("isolated")} isolated` : ""}
+              {byZone ? ` · ${zones.length} zone${zones.length === 1 ? "" : "s"}` : ""} · {inVpc(v).length} resource{inVpc(v).length === 1 ? "" : "s"}
             </span>
           </header>
           {igws.length > 0 && <div className="nm-edge-row nm-on-border">{igws.map(g => gatewayCard(g))}</div>}
@@ -252,7 +252,7 @@ export default function NetworkMap({ accountId, provider, onOpen }) {
   return (
     <div className="nm">
       <div className="nm-toolbar">
-        <span>{map.vpcs.length} network{map.vpcs.length === 1 ? "" : "s"} · {map.resources.length} resources{map.region ? ` · ${map.region}` : ""}</span>
+        <span>{map.vpcs.length} network{map.vpcs.length === 1 ? "" : "s"} · {map.resources.length} resource{map.resources.length === 1 ? "" : "s"}{map.region ? ` · ${map.region}` : ""}</span>
         <span className="nm-legend">
           <i className="nm-key nm-key-in" /> Inbound <i className="nm-key nm-key-out" /> Outbound <i className="nm-key nm-key-link" /> Calls / triggers
         </span>

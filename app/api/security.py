@@ -168,7 +168,7 @@ def _enrich(rows):
 
 @router.get("/report")
 def findings_report(
-    format: str = Query("pdf", pattern="^(pdf|csv)$"),
+    format: str = Query("pdf", pattern="^(pdf|csv|xlsx)$"),
     status: str = Query("open", pattern="^(open|resolved|all)$"),
     severity: str = Query(None, pattern="^(HIGH|MEDIUM|LOW)$"),
     account_id: int = Query(None),
@@ -191,10 +191,14 @@ def findings_report(
     filters = ", ".join(p for p in (f"status {status}", f"severity {severity}" if severity else None,
                                     export_reports.CHECK_LABELS.get(check_id, check_id) if check_id else None,
                                     f'search "{q}"' if q else None) if p)
-    if format == "csv":
+    prepared_by = current_user.get("username") or current_user.get("email") or ""
+    if format == "xlsx":
+        body = export_reports.findings_xlsx(rows, filter_label=filters, prepared_by=prepared_by)
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif format == "csv":
         body, media = ("\ufeff" + export_reports.findings_csv(rows)).encode("utf-8"), "text/csv; charset=utf-8"
     else:
-        body, media = export_reports.findings_pdf(rows, scope_label=scope, filter_label=filters), "application/pdf"
+        body, media = export_reports.findings_pdf(rows, scope_label=scope, filter_label=filters, prepared_by=prepared_by), "application/pdf"
     name = export_reports.export_filename("Security-Findings", scope, format)
     return Response(content=body, media_type=media,
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})

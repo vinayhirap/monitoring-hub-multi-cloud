@@ -131,6 +131,7 @@ statsmodels==0.15.0
 # compiled dependencies where a light one does the job" pattern (see
 # statsmodels above vs. why Prophet was deliberately NOT added).
 fpdf2==2.8.4
+openpyxl==3.1.5           # Excel downloads of the resource and security reports
 
 # app/auth/saml.py (SAML 2.0 SSO scaffolding, 2026-09-14): the
 # standard, actively-maintained Python SAML toolkit -- deliberately NOT

@@ -104,6 +104,10 @@ def _words(state):
     return text[:1].upper() + text[1:].lower()
 
 
+_KEY_USAGE = {"ENCRYPT_DECRYPT": "encrypt and decrypt", "SIGN_VERIFY": "sign and verify",
+              "GENERATE_VERIFY_MAC": "generate and verify MAC", "KEY_AGREEMENT": "key agreement"}
+
+
 def describe(row, details):
     """One database row (+ what the cloud said) -> the record shown on the page and written to the reports."""
     provider = row["provider"]
@@ -123,6 +127,8 @@ def describe(row, details):
     if not name or (name == rid and str(rid).startswith(("arn:", "/subscriptions/", "projects/"))):
         name = re.split(r"[/:]", str(rid).rstrip("/"))[-1]
     config = info.get("config") or ""
+    for code, words in _KEY_USAGE.items():
+        config = config.replace(code, words)
     if not config and provider == "azure":
         group = re.search(r"/resourceGroups/([^/]+)", str(rid), re.IGNORECASE)
         config = f"Resource group {group.group(1)}" if group else ""

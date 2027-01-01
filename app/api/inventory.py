@@ -107,7 +107,7 @@ def inventory_accounts(current_user: dict = Depends(require_permission("resource
 
 
 @router.get("/report")
-def inventory_report(format: str = Query("pdf", pattern="^(pdf|csv)$"), account_id: int = Query(None),
+def inventory_report(format: str = Query("pdf", pattern="^(pdf|csv|xlsx)$"), account_id: int = Query(None),
                      resource_type: str = Query(None, max_length=60), q: str = Query(None, max_length=200),
                      provider: str = Query(None, pattern="^(aws|azure|gcp)$"),
                      current_user: dict = Depends(require_permission("resources.view"))):
@@ -119,12 +119,16 @@ def inventory_report(format: str = Query("pdf", pattern="^(pdf|csv)$"), account_
         scope = f"All {cloud} accounts".replace("  ", " ")
     filters = ", ".join(p for p in (resource_type and " ".join(catalog.service_of(resource_type)),
                                     f'search "{q}"' if q else None) if p) or "All resource types"
-    if format == "csv":
+    prepared_by = current_user.get("username") or current_user.get("email") or ""
+    if format == "xlsx":
+        body = export_reports.inventory_xlsx(rows, filter_label=filters, prepared_by=prepared_by)
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif format == "csv":
         body = ("\ufeff" + export_reports.inventory_csv(rows)).encode("utf-8")
         media = "text/csv; charset=utf-8"
     else:
-        body = export_reports.inventory_pdf(rows, scope_label=scope, filter_label=filters)
+        body = export_reports.inventory_pdf(rows, scope_label=scope, filter_label=filters, prepared_by=prepared_by)
         media = "application/pdf"
-    name = export_reports.export_filename("Cloud-Resource", scope, format, product="")
+    name = export_reports.export_filename("Cloud-Resource", scope, format)
     return Response(content=body, media_type=media,
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})

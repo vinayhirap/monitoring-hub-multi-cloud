@@ -41,7 +41,7 @@ export default function ResourceInventory() {
       <div className="c-header">
         <div>
           <h1>Cloud <span className="hl">Resources</span></h1>
-          <p className="sub">Every resource in your cloud accounts, with its status, configuration and tags. Download the list as a PDF or CSV.</p>
+          <p className="sub">Every resource in your cloud accounts, with its status, configuration and tags. Download the list as a PDF, Excel or CSV file.</p>
         </div>
         <div className="sec-summary-chip">
           {rows.length} resources · {new Set(rows.map(r => r.service)).size} services · {new Set(rows.map(r => r.region)).size} regions
@@ -84,10 +84,10 @@ export default function ResourceInventory() {
           <span className="bar-title">RESOURCES</span>
           <span className="bar-count">{filtered.length === rows.length ? rows.length : `${filtered.length} of ${rows.length}`}</span>
           <span className="sec-downloads">
-            {["pdf", "csv"].map(format => (
-              <DownloadButton key={format} className="btn-console-sec" fallbackName={`Cloud-Resource-Report.${format}`}
+            {["pdf", "xlsx", "csv"].map(format => (
+              <DownloadButton key={format} className="btn-console-sec" fallbackName={`CloudOps-Cloud-Resource-Report.${format}`}
                 path={inventoryReportUrl({ format, provider: cloud, account_id: accountId, resource_type: type, q: q.trim() })}>
-                Download {format.toUpperCase()}
+                Download {format === "xlsx" ? "Excel" : format.toUpperCase()}
               </DownloadButton>
             ))}
           </span>
@@ -106,7 +106,7 @@ export default function ResourceInventory() {
                     <td data-label="Region"><div>{r.region_name}</div>{r.region_name !== r.region && r.region !== "global" && <div className="sec-desc">{r.region}</div>}</td>
                     <td data-label="Status">{r.status}</td>
                     <td data-label="Configuration"><div className="sec-desc">{r.config || "–"}</div></td>
-                    <td data-label="Created">{r.created || "–"}</td>
+                    <td data-label="Created" style={{ whiteSpace: "nowrap" }}>{r.created || "–"}</td>
                     <td data-label="Tags"><div className="sec-desc">{r.tags ? r.tags.split("; ").map(t => <div key={t}>{t}</div>) : "–"}</div></td>
                   </tr>
                 ))}
