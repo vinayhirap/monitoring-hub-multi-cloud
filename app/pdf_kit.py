@@ -34,6 +34,9 @@ WHITE = (255, 255, 255)
 INK = (30, 38, 54)
 MUTED = (110, 124, 150)
 ROW_ALT = (244, 247, 250)
+GRID = (166, 176, 192)        # table borders
+HEAD_FILL = (213, 239, 237)   # light teal behind a heading row, dark text on top
+LABEL_FILL = (238, 242, 247)
 BORDER = (222, 228, 236)
 
 SEVERITY_COLORS = {"CRITICAL": (214, 62, 62), "WARNING": (196, 130, 30), "INFO": (60, 130, 200)}
@@ -262,17 +265,18 @@ def details_table(pdf, rows):
     pdf.set_font("Helvetica", "B", 8)
     label_w = max(34, min(58, max(pdf.get_string_width(latin1_safe(label).upper()) for label, _ in rows) + 8))
     pdf.set_font("Helvetica", "", 9.5)
-    pdf.set_draw_color(*BORDER)
+    pdf.set_draw_color(*GRID)
     with pdf.table(
         col_widths=(label_w, pdf.w - 2 * MARGIN - label_w), width=pdf.w - 2 * MARGIN, first_row_as_headings=False,
-        borders_layout="HORIZONTAL_LINES", line_height=5, padding=(1.1, 2.5), text_align=("LEFT", "LEFT"),
+        borders_layout="ALL", line_height=5, padding=(1.1, 2.5), text_align=("LEFT", "LEFT"),
     ) as table:
-        label_style = FontFace(emphasis="BOLD", size_pt=8, color=MUTED)
+        label_style = FontFace(emphasis="BOLD", size_pt=8, color=NAVY, fill_color=LABEL_FILL)
         value_style = FontFace(emphasis="", size_pt=9.5, color=INK)
         for label, value in rows:
             row = table.row()
             row.cell(latin1_safe(label.upper()), style=label_style)
             row.cell(latin1_safe(strip_bold(str(value))), style=value_style)
+    pdf.set_draw_color(*BORDER)
     pdf.ln(5)
 
 
@@ -401,12 +405,13 @@ def data_table(pdf, columns, rows, *, row_h=6.4, zebra=True):
     def header_row():
         ensure_room(pdf, row_h * 2)
         y = pdf.get_y()
-        pdf.set_fill_color(*NAVY)
-        pdf.rect(MARGIN, y, total_w, row_h + 0.8, "F")
+        pdf.set_fill_color(*HEAD_FILL)
+        pdf.set_draw_color(*GRID)
         pdf.set_font("Helvetica", "B", 7.5)
-        pdf.set_text_color(*WHITE)
+        pdf.set_text_color(*NAVY)
         x = MARGIN
         for header, w, align in columns:
+            pdf.rect(x, y, w, row_h + 0.8, "DF")
             pdf.set_xy(x + 1.5, y)
             pdf.cell(w - 3, row_h + 0.8, latin1_safe(header).upper(), align=align)
             x += w
@@ -422,6 +427,11 @@ def data_table(pdf, columns, rows, *, row_h=6.4, zebra=True):
         if zebra and i % 2 == 1:
             pdf.set_fill_color(*ROW_ALT)
             pdf.rect(MARGIN, y, total_w, row_h, "F")
+        pdf.set_draw_color(*GRID)
+        x = MARGIN
+        for _header, w, _align in columns:
+            pdf.rect(x, y, w, row_h, "D")
+            x += w
         x = MARGIN
         for (header, w, align), value in zip(columns, row):
             if isinstance(value, tuple) and value and value[0] == "chip":
@@ -441,6 +451,7 @@ def data_table(pdf, columns, rows, *, row_h=6.4, zebra=True):
             x += w
         pdf.set_text_color(*INK)
         pdf.set_y(y + row_h)
+    pdf.set_draw_color(*BORDER)
     pdf.ln(2)
 
 

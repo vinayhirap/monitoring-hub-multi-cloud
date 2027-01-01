@@ -193,6 +193,9 @@ class AzureProvider(CloudProvider):
                 from app.netmap.azure_links import sync_azure_links
                 sync_azure_links(account, secret)
 
+                from app.providers.azure.details import sync_azure_details
+                sync_azure_details(account, secret)
+
                 # Additive metric auto-enable — mirrors AWS's discovery/
                 # runner.py reconciliation. Azure has no Tagging-API-style
                 # limitation: these counts come straight from real ARM SDK

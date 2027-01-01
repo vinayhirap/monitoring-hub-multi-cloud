@@ -42,9 +42,6 @@ CHECKS = {
 }
 CHECK_LABELS = {k: v[0] for k, v in CHECKS.items()}
 _SEVERITIES = ("HIGH", "MEDIUM", "LOW")
-_GRID = (166, 176, 192)        # table borders
-_HEAD_FILL = (213, 239, 237)   # light teal behind the heading row, dark text on top
-_LABEL_FILL = (238, 242, 247)
 _SEV_COLORS = {"HIGH": (214, 62, 62), "MEDIUM": (196, 130, 30), "LOW": (110, 124, 150)}
 
 
@@ -183,8 +180,8 @@ def _wrap_table(pdf, headers, widths, rows, centred=()):
     """A table whose cells wrap and whose header repeats on every page. Words wrap at spaces; long ids break anywhere."""
     pdf.set_font("Helvetica", "", 8)
     pdf.set_text_color(*kit.INK)
-    pdf.set_draw_color(*_GRID)
-    head = FontFace(emphasis="BOLD", size_pt=8, color=kit.NAVY, fill_color=_HEAD_FILL)
+    pdf.set_draw_color(*kit.GRID)
+    head = FontFace(emphasis="BOLD", size_pt=8, color=kit.NAVY, fill_color=kit.HEAD_FILL)
     with pdf.table(col_widths=widths, width=sum(widths), line_height=4.2, padding=(1.2, 1.4), align="LEFT",
                    text_align=tuple("CENTER" if h in centred else "LEFT" for h in headers), v_align="TOP",
                    headings_style=head, borders_layout="ALL",
@@ -205,9 +202,9 @@ def _wrap_table(pdf, headers, widths, rows, centred=()):
 def _details_block(pdf, details):
     pdf.set_font("Helvetica", "", 9)
     pdf.set_text_color(*kit.INK)
-    pdf.set_draw_color(*_GRID)
+    pdf.set_draw_color(*kit.GRID)
     width = pdf.w - 2 * kit.MARGIN
-    label = FontFace(emphasis="BOLD", color=kit.NAVY, fill_color=_LABEL_FILL)
+    label = FontFace(emphasis="BOLD", color=kit.NAVY, fill_color=kit.LABEL_FILL)
     with pdf.table(col_widths=(40, width - 40), width=width, line_height=4.8, padding=(1.1, 2), align="LEFT",
                    text_align="LEFT", first_row_as_headings=False, borders_layout="ALL") as table:
         for name, value in details:
