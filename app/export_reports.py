@@ -57,9 +57,9 @@ def day(value) -> str:
     return value.strftime("%Y-%m-%d") if isinstance(value, datetime) else str(value or "")[:10]
 
 
-def export_filename(kind: str, scope: str, ext: str) -> str:
+def export_filename(kind: str, scope: str, ext: str, product: str = "CloudOps") -> str:
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    return "-".join(p for p in ("CloudOps", kind, "Report", slug(scope, 36), today) if p) + f".{ext}"
+    return "-".join(p for p in (product, kind, "Report", slug(scope, 36), today) if p) + f".{ext}"
 
 
 def _short_name(resource_id: str) -> str:
@@ -145,15 +145,17 @@ def _group_label(pdf, text, note=None):
     pdf.ln(1.2)
 
 
-def _landscape(*, band_subtitle, band_right, title):
+def _landscape(*, band_subtitle, band_right, title, product="CloudOps"):
     pdf = kit.BrandedPDF(orientation="L", format="A4")
+    pdf.product = product
     pdf.band_subtitle, pdf.band_right, pdf.footer_ref = band_subtitle, band_right, ""
     pdf.alias_nb_pages()
     pdf.set_margins(kit.MARGIN, kit.MARGIN, kit.MARGIN)
     pdf.set_auto_page_break(auto=True, margin=20)
     pdf.set_title(kit.latin1_safe(title))
-    pdf.set_author("Aurionpro CloudOps")
-    pdf.set_creator("Aurionpro CloudOps")
+    author = f"Aurionpro {product}".rstrip()
+    pdf.set_author(author)
+    pdf.set_creator(author)
     pdf.add_page()
     return pdf
 
@@ -230,7 +232,7 @@ def findings_pdf(rows, *, scope_label: str, filter_label: str) -> bytes:
 
 
 def inventory_pdf(rows, *, scope_label: str, filter_label: str) -> bytes:
-    pdf = _landscape(band_subtitle="Cloud Resource Report", band_right=scope_label, title="Cloud Resource Report")
+    pdf = _landscape(band_subtitle="Cloud Resource Report", band_right=scope_label, title="Cloud Resource Report", product="")
     kit.title_block(pdf, "Cloud Resource Report", subtitle=f"{scope_label}  |  {filter_label}  |  generated {stamp(datetime.now(timezone.utc))}")
     services = _group(rows, lambda r: r.get("service") or "")
     regions = _group(rows, lambda r: r.get("region_name") or "")

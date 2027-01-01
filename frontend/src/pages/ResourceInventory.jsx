@@ -85,7 +85,7 @@ export default function ResourceInventory() {
           <span className="bar-count">{filtered.length === rows.length ? rows.length : `${filtered.length} of ${rows.length}`}</span>
           <span className="sec-downloads">
             {["pdf", "csv"].map(format => (
-              <DownloadButton key={format} className="btn-console-sec" fallbackName={`CloudOps-Cloud-Resource-Report.${format}`}
+              <DownloadButton key={format} className="btn-console-sec" fallbackName={`Cloud-Resource-Report.${format}`}
                 path={inventoryReportUrl({ format, provider: cloud, account_id: accountId, resource_type: type, q: q.trim() })}>
                 Download {format.toUpperCase()}
               </DownloadButton>

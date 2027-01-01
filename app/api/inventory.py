@@ -125,6 +125,6 @@ def inventory_report(format: str = Query("pdf", pattern="^(pdf|csv)$"), account_
     else:
         body = export_reports.inventory_pdf(rows, scope_label=scope, filter_label=filters)
         media = "application/pdf"
-    name = export_reports.export_filename("Cloud-Resource", scope, format)
+    name = export_reports.export_filename("Cloud-Resource", scope, format, product="")
     return Response(content=body, media_type=media,
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})

@@ -76,6 +76,7 @@ class BrandedPDF(FPDF):
     band_subtitle = "Report"
     band_right = ""
     footer_ref = ""
+    product = "CloudOps"       # "" on reports that carry cloud facts only
     has_cover = False          # periodic reports open with a full-bleed cover that draws its own page (no band, no footer)
 
     def header(self):
@@ -97,7 +98,7 @@ class BrandedPDF(FPDF):
         self.set_xy(text_x, 12)
         self.set_font("Helvetica", "", 9)
         self.set_text_color(*TEAL)
-        self.cell(0, 5, latin1_safe("CloudOps  |  " + self.band_subtitle))
+        self.cell(0, 5, latin1_safe("  |  ".join(p for p in (self.product, self.band_subtitle) if p)))
         if self.band_right:
             self.set_xy(self.w - MARGIN - 80, 9)
             self.set_font("Helvetica", "B", 10)
@@ -115,7 +116,7 @@ class BrandedPDF(FPDF):
         self.set_y(-12)
         self.set_font("Helvetica", "", 8)
         self.set_text_color(*MUTED)
-        left = "CONFIDENTIAL  |  Aurionpro CloudOps" + (f"  |  {self.footer_ref}" if self.footer_ref else "")
+        left = f"CONFIDENTIAL  |  Aurionpro {self.product}".rstrip() + (f"  |  {self.footer_ref}" if self.footer_ref else "")
         self.cell(0, 8, latin1_safe(left), align="L")
         self.set_xy(-40, -12)
         self.cell(25, 8, f"Page {self.page_no()}/{{nb}}", align="R")
