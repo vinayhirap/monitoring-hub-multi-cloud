@@ -5,6 +5,8 @@ export const KINDS = {
   http: { label: "Web / API check", address: "URL", example: "https://intranet.local/health" },
 };
 
+export const STATE_LABEL = { up: "Up", down: "Down", stale: "No recent data", waiting: "Waiting for collector", off: "Paused" };
+
 export const STALE_SECONDS = 180;
 
 /** "up" | "down" | "stale" | "waiting" | "off". An old "up" is never shown as up. */

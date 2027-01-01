@@ -5,21 +5,19 @@ import { listTargets, listEvents, listFlows, listScans, listCollectors, requestS
 import { useAuth } from "../auth/AuthContext";
 import { KINDS, targetState, formatBps, buildMap } from "../utils/onpremView";
 import { PageHeader, Badge, FilterBar, DataTable, EmptyState, ConfirmDialog, Panel, SegmentedControl } from "../components/ui";
+import { MapTree, StateBadge } from "../components/OnPremMap";
 import OnPremSetupGuide from "./OnPremSetupGuide";
 import "./OnPremMonitoring.css";
 
 const EMPTY = { id: null, aws_account_id: "", kind: "snmp", name: "", address: "", port: "", credential_profile: "default", enabled: true, parent_id: "" };
-const STATE_LABEL = { up: "Up", down: "Down", stale: "No recent data", waiting: "Waiting for collector", off: "Paused" };
 
 const PROTOCOLS = { 1: "ICMP", 6: "TCP", 17: "UDP" };
 const formatBytes = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} KB`;
 
-const TONE = { up: "ok", down: "crit", stale: "warn", waiting: "warn", off: "mute" };
 const TABS = [
   { key: "devices", label: "Devices" }, { key: "map", label: "Network map" }, { key: "find", label: "Find devices" },
   { key: "activity", label: "Traffic and messages" }, { key: "setup", label: "Setup guide" },
 ];
-const StateBadge = ({ state }) => <Badge tone={TONE[state]}>{STATE_LABEL[state]}</Badge>;
 
 // Same behaviour as the dialogs elsewhere: Esc or a click outside closes it.
 function Modal({ title, onClose, wide, children }) {
@@ -36,21 +34,6 @@ function Modal({ title, onClose, wide, children }) {
         {children}
       </div>
     </div>
-  );
-}
-
-function MapNode({ node, onAdd }) {
-  const state = node.target ? targetState(node.target) : null;
-  return (
-    <li>
-      <span className="op-node">
-        {state ? <StateBadge state={state} /> : <Badge>Not monitored</Badge>}
-        <strong>{node.name}</strong>
-        <span className="op-hint">{[node.address, node.via].filter(Boolean).join(", ")}</span>
-        {!node.target && onAdd && <button type="button" className="ui-btn" onClick={() => onAdd(node)}>Add</button>}
-      </span>
-      {node.children.length > 0 && <ul>{node.children.map(c => <MapNode key={c.key} node={c} onAdd={onAdd} />)}</ul>}
-    </li>
   );
 }
 
@@ -324,7 +307,7 @@ export default function OnPremMonitoring() {
           {tab === "map" && (
             <Panel title="Network map" subtitle="Built from “Connected through” and what devices report over LLDP or CDP.">
               {map.length > 0
-                ? <div className="op-map"><ul>{map.map(n => <MapNode key={n.key} node={n} onAdd={canManage ? addFromMap : null} />)}</ul></div>
+                ? <MapTree trees={map} onAdd={canManage ? addFromMap : null} />
                 : <EmptyState title="No links yet" body="Set “Connected through” on a device, or enable LLDP or CDP on your switches." />}
             </Panel>
           )}

@@ -183,14 +183,14 @@ def topology():
         ul(["Click a resource to highlight its whole path, upstream and downstream; click again to clear.",
             "View metrics on a card opens that resource's page.",
             "Auto-refresh reloads every 30 seconds."]),
-        h("Network map tab (AWS, Azure, GCP)"),
+        h("Network map tab"),
         ul(["Each VPC or virtual network is drawn with the internet and internet gateway on top, then public, private and isolated "
             "tiers, with availability zones as columns. Services outside any network are listed below.",
             "Click anything to trace it. Animated arrows show inbound traffic, outbound traffic, and what calls or triggers what.",
             "Notes above a network point out dead routes, a single NAT gateway shared by several zones, and databases in public subnets.",
             "Route tables and security groups open on demand. Networks with nothing attached are folded away.",
             "Read from the cloud account when opened and cached for 10 minutes; Refresh reads it again. A large account can take a minute.",
-            "If a permission is missing, the page names it and shows the rest. On-Premises accounts have no network map."]),
+            "If a permission is missing, the page names it and shows the rest. On-Premises accounts show the device map instead: how switches, routers and servers connect, and whether each one is up."]),
         p("Viewing needs resources.view."),
     ], "Resource dependency map")
 

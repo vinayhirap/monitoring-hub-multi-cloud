@@ -12,6 +12,7 @@ import {
 } from "../components/icons";
 import { buildLayout, laneOf, LANES, traceTree } from "../utils/topologyLayout";
 import NetworkMap from "../components/NetworkMap";
+import OnPremNetworkMap from "../components/OnPremMap";
 import "./Topology.css";
 
 const NODE_W = 208, NODE_H = 60, COL_GAP = 72, ROW_GAP = 12, GROUP_GAP = 26, PAD = 16;
@@ -77,7 +78,7 @@ function NodeCard({ node, active, dimmed, pinned, onHover, onLeave, onSelect, pr
       </span>
       <div className="topo-node-body">
         <div className="topo-node-type">
-          {node.resource_type}
+          {isGhost ? "Not discovered" : node.resource_type}
           <StateDot state={node.instance_state} />
         </div>
         <div className="topo-node-name">{node.name || String(node.resource_id).split("/").pop()}</div>
@@ -221,7 +222,7 @@ export default function Topology() {
     }
   };
 
-  const nodeLabel = (n) => `${n.resource_type} — ${n.name || n.resource_id}`;
+  const nodeLabel = (n) => `${n.ghost ? "Not discovered" : n.resource_type} — ${n.name || n.resource_id}`;
 
   const card = (n) => {
     const route = detailRoute(n, id);
@@ -287,11 +288,13 @@ export default function Topology() {
 
       <div className="topo-tabs" role="tablist">
         {[["path", "Application flow"], ["network", "Network map"]]
-          .filter(([key]) => key === "path" || provider !== "onprem").map(([key, label]) => (
+          .map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={view === key} className={view === key ? "is-active" : ""}
                   onClick={() => setView(key)}>{label}</button>
         ))}
       </div>
+
+      {view === "network" && provider === "onprem" && <OnPremNetworkMap key={id} accountId={id} />}
 
       {view === "network" && provider !== "onprem" && (
         <NetworkMap key={id} accountId={id} provider={provider}

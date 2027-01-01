@@ -31,11 +31,6 @@
 .op-guide table { width: 100%; border-collapse: collapse; font-size: var(--fs-dense); }
 .op-guide th, .op-guide td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line-1); }
 
-.op-map { overflow-x: auto; }
-.op-map ul { list-style: none; margin: 0; padding-left: 0; }
-.op-map ul ul { margin-left: 10px; padding-left: 16px; border-left: 1px solid var(--line-2); }
-.op-map li { padding: 4px 0; white-space: nowrap; }
-.op-node { display: inline-flex; align-items: center; gap: 8px; }
 .op-note.is-warn { padding: 8px 12px; color: var(--warn-fg); background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: var(--radius, 6px); }
 .op-rowactions a.ui-btn { display: inline-flex; align-items: center; text-decoration: none; }
 .op-page .ui-pagehead-actions select { max-width: 220px; }
