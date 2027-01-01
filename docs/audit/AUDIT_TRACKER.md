@@ -1,0 +1,73 @@
+# Audit tracker
+
+Work top to bottom. Phase order follows dependencies; priority is P1 (highest) to P3.
+
+Statuses: Todo, In audit, Building, On dev, Done, Skipped.
+
+## Phase A. Foundation (security and platform, everything sits on it)
+
+| # | Item | Priority | Status | Chat date | Commits |
+|---|---|---|---|---|---|
+| 01 | App platform: live updates, caching, DB pool, health, deploy, CI, tests, repo cleanup | P1 | Todo | | |
+| 02 | Login, sessions, password reset, SAML SSO, CSRF, rate limit | P1 | Todo | | |
+| 03 | Access control: users, groups, roles, scopes, reviews | P1 | Todo | | |
+
+## Phase B. Data coming in
+
+| # | Item | Priority | Status | Chat date | Commits |
+|---|---|---|---|---|---|
+| 04 | Account onboarding and credentials (AWS, Azure, GCP) | P1 | Todo | | |
+| 05 | Collection pipeline: discovery, polling tiers, scheduler, retention | P1 | Todo | | |
+| 06 | Host agents | P2 | Todo | | |
+| 07 | On-Prem monitoring: devices, map, discovery, logs, NetFlow | P2 | Todo | | |
+
+## Phase C. Detection
+
+| # | Item | Priority | Status | Chat date | Commits |
+|---|---|---|---|---|---|
+| 08 | Alert engine: evaluation, thresholds, dynamic bands, anomaly and auto-tuning | P1 | Todo | | |
+| 09 | Settings (thresholds UI, metric catalog) and audit log | P1 | Todo | | |
+| 10 | Maintenance windows | P2 | Todo | | |
+
+## Phase D. Alerting and response
+
+| # | Item | Priority | Status | Chat date | Commits |
+|---|---|---|---|---|---|
+| 11 | Alerts page: list, counts, ack, investigation, toasts | P1 | Todo | | |
+| 12 | Escalation policies and notification channels | P1 | Todo | | |
+| 13 | Email Center: rules, recipients, schedules, delivery log | P2 | Todo | | |
+| 14 | Incidents, correlation, RCA, LLM summaries | P2 | Todo | | |
+
+## Phase E. Daily-use views
+
+| # | Item | Priority | Status | Chat date | Commits |
+|---|---|---|---|---|---|
+| 15 | Account view and service list, health score | P1 | Todo | | |
+| 16 | Resource detail pages and metric charts (incl. WAF) | P1 | Todo | | |
+| 17 | Overview dashboard | P1 | Todo | | |
+| 18 | Resource inventory | P2 | Todo | | |
+| 19 | Topology and network map | P2 | Todo | | |
+| 20 | Smart Search | P3 | Todo | | |
+
+## Phase F. Reliability and governance
+
+| # | Item | Priority | Status | Chat date | Commits |
+|---|---|---|---|---|---|
+| 21 | Synthetic checks and certificates | P2 | Todo | | |
+| 22 | SLOs | P2 | Todo | | |
+| 23 | Status page (admin and public) | P3 | Todo | | |
+| 24 | Security findings | P2 | Todo | | |
+| 25 | Environments, tagging, Compliance page | P2 | Todo | | |
+
+## Phase G. Reports, cost and extras
+
+| # | Item | Priority | Status | Chat date | Commits |
+|---|---|---|---|---|---|
+| 26 | Cloud cost and cost-jump alerts | P2 | Todo | | |
+| 27 | Reports (PDF, exports) | P2 | Todo | | |
+| 28 | Help Center | P3 | Todo | | |
+| 29 | Operational Events and Deploy Risk | P3 | Todo | | |
+
+## Notes for other items
+
+None yet.
