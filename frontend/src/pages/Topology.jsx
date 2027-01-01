@@ -286,13 +286,14 @@ export default function Topology() {
       </div>
 
       <div className="topo-tabs" role="tablist">
-        {[["path", "Request path"], ["network", "Network map"]].map(([key, label]) => (
+        {[["path", "Application flow"], ["network", "Network map"]]
+          .filter(([key]) => key === "path" || provider !== "onprem").map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={view === key} className={view === key ? "is-active" : ""}
                   onClick={() => setView(key)}>{label}</button>
         ))}
       </div>
 
-      {view === "network" && (
+      {view === "network" && provider !== "onprem" && (
         <NetworkMap key={id} accountId={id} provider={provider}
                     onOpen={r => navigate(`/accounts/${id}/${r.type}?resource=${encodeURIComponent(r.id)}`)} />
       )}
@@ -409,7 +410,7 @@ export default function Topology() {
       {layout.unlinked.length > 0 && (
         <div className="topo-graph-wrap">
           <div className="topo-section-title">No links found yet</div>
-          <p className="topo-section-note">Listed in request-path order. Use “Add dependency” to connect what you know belongs together.</p>
+          <p className="topo-section-note">Listed from the edge of the application to its data. Use “Add dependency” to connect what you know belongs together.</p>
           {laneLists(layout.unlinked)}
         </div>
       )}
@@ -417,7 +418,7 @@ export default function Topology() {
       {layout.shelf.length > 0 && (
         <div className="topo-graph-wrap">
           <div className="topo-section-title">Shared services</div>
-          <p className="topo-section-note">Used across the account and not a step in the request path.</p>
+          <p className="topo-section-note">Used across the account and not a step in the application flow.</p>
           {laneLists(layout.shelf)}
         </div>
       )}

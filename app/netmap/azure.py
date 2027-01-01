@@ -75,11 +75,11 @@ def build(cred, subscription_id):
             vpc["gateways"].append({"id": p.id, "kind": "peering", "name": p.name, "subnet_id": None,
                                     "detail": f"to {_tail(remote)} ({p.peering_state})"})
 
-    def place(rid, rtype, name, subnet_refs, sg_refs=(), state=None, detail=None):
+    def place(rid, rtype, name, subnet_refs, sg_refs=(), state=None, detail=None, public=False):
         subnets = [ids.get(s.lower(), s) for s in subnet_refs if s]
         vpc_id = next((subnet_vpc[s.lower()] for s in subnets if s.lower() in subnet_vpc), None)
         subnet_nsgs = [s.get("nsg_id") for v in out["vpcs"] for s in v["subnets"] if s["id"] in subnets]
-        out["resources"].append(resource(rid, rtype, name, vpc_id, subnets, list(sg_refs) + subnet_nsgs, state, detail))
+        out["resources"].append(resource(rid, rtype, name, vpc_id, subnets, list(sg_refs) + subnet_nsgs, state, detail, public))
 
     nics = safe("Network interfaces", net.network_interfaces.list_all)
     vm_nics = {}
@@ -92,9 +92,12 @@ def build(cred, subscription_id):
         internet_facing.update(c.subnet.id.lower() for c in configs if c.subnet and c.public_ip_address)
         place(vm.id, "vm", vm.name, [c.subnet.id for c in configs if c.subnet],
               [n.network_security_group.id for n in vm_nics.get(vm.id.lower(), []) if n.network_security_group],
-              detail=" / ".join(filter(None, addresses)))
+              detail=" / ".join(filter(None, addresses)), public=any(c.public_ip_address for c in configs))
     for lb in safe("Load balancers", net.load_balancers.list_all):
-        place(lb.id, "load_balancer", lb.name, [f.subnet.id for f in lb.frontend_ip_configurations or [] if f.subnet])
+        fronts = lb.frontend_ip_configurations or []
+        public = any(getattr(f, "public_ip_address", None) for f in fronts)
+        place(lb.id, "load_balancer", lb.name, [f.subnet.id for f in fronts if f.subnet],
+              detail="internet-facing" if public else "internal", public=public)
         for pool in lb.backend_address_pools or []:
             for cfg in pool.backend_ip_configurations or []:
                 nic_id = cfg.id.lower().split("/ipconfigurations/")[0]
@@ -102,7 +105,38 @@ def build(cred, subscription_id):
                     if _low(n) == nic_id and n.virtual_machine:
                         out["links"].append({"source": lb.id, "target": n.virtual_machine.id, "label": "routes to"})
     for gw in safe("Application gateways", net.application_gateways.list_all):
-        place(gw.id, "application_gateway", gw.name, [c.subnet.id for c in gw.gateway_ip_configurations or [] if c.subnet])
+        public = any(getattr(f, "public_ip_address", None) for f in getattr(gw, "frontend_ip_configurations", None) or [])
+        place(gw.id, "application_gateway", gw.name, [c.subnet.id for c in gw.gateway_ip_configurations or [] if c.subnet],
+              detail="internet-facing" if public else "internal", public=public)
+    def ip_subnets(item):
+        return [c.subnet.id for c in item.ip_configurations or [] if c.subnet]
+
+    def ip_addresses(item):
+        return ", ".join(filter(None, (public_ips.get(_low(c.public_ip_address)) for c in item.ip_configurations or []
+                                       if getattr(c, "public_ip_address", None))))
+
+    for fw in safe("Azure Firewall", lambda: net.azure_firewalls.list_all()):
+        place(fw.id, "azure_firewall", fw.name, ip_subnets(fw), detail=ip_addresses(fw) or None, public=bool(ip_addresses(fw)))
+    for host in safe("Bastion hosts", lambda: net.bastion_hosts.list()):
+        place(host.id, "bastion", host.name, ip_subnets(host), detail=ip_addresses(host) or None, public=True)
+    # VPN / ExpressRoute gateways can only be listed per resource group: ask the groups that hold a VNet.
+    groups = {v["id"].split("/")[4] for v in out["vpcs"] if v["id"].count("/") >= 4}
+    for group in sorted(groups):
+        for gateway in safe("VPN gateways", lambda: net.virtual_network_gateways.list(group)):
+            for subnet in ip_subnets(gateway):
+                vpc_id = subnet_vpc.get(subnet.lower())
+                for v in out["vpcs"]:
+                    if v["id"] == vpc_id:
+                        v["gateways"].append({"id": gateway.id, "kind": "vgw", "name": gateway.name, "subnet_id": ids.get(subnet.lower()),
+                                              "detail": f"{gateway.gateway_type}"})
+    for endpoint in safe("Private endpoints", lambda: net.private_endpoints.list_by_subscription()):
+        connections = list(endpoint.private_link_service_connections or []) + list(
+            getattr(endpoint, "manual_private_link_service_connections", None) or [])
+        targets = [c.private_link_service_id for c in connections if c.private_link_service_id]
+        place(endpoint.id, "private_endpoint", endpoint.name, [endpoint.subnet.id] if endpoint.subnet else [],
+              detail=f"to {_tail(targets[0])}" if targets else None)
+        for target in targets:
+            out["links"].append({"source": endpoint.id, "target": target, "label": "private link to"})
     web = WebSiteManagementClient(cred, subscription_id)
     for app in safe("App Service / Functions", web.web_apps.list):
         subnet = getattr(app, "virtual_network_subnet_id", None)
@@ -111,6 +145,10 @@ def build(cred, subscription_id):
     canonical = {r["id"].lower(): r["id"] for r in out["resources"]}
     for link in out["links"]:
         link["target"] = canonical.get(link["target"].lower(), link["target"])
+        if link["target"].lower() not in canonical:      # a storage account, database ... reached over Private Link
+            parts = link["target"].split("/")
+            out["resources"].append(resource(link["target"], parts[-2] if len(parts) > 1 else "external", parts[-1]))
+            canonical[link["target"].lower()] = link["target"]
     # Azure gives a subnet outbound access without any route entry, so "no route" must not read as isolated.
     for v in out["vpcs"]:
         tables_by_id = {t["id"]: t for t in v["route_tables"]}

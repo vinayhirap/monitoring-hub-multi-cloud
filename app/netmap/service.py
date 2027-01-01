@@ -21,6 +21,8 @@ def _collect(account, known):
         from app.aws.sts import get_boto3_session
         from app.netmap import aws
         return aws.build(get_boto3_session(account), account.get("default_region"), known)
+    if provider not in ("azure", "gcp"):     # before any credential lookup: on-premises accounts have none
+        raise ValueError("A network map is available for AWS, Azure and GCP accounts")
     from app.credentials import load_credential
     secret = load_credential(account["id"])
     if not secret:
@@ -33,7 +35,6 @@ def _collect(account, known):
         from app.netmap import gcp
         from app.providers.gcp.discovery import _credentials
         return gcp.build(_credentials(secret), account["project_id"])
-    raise ValueError(f"A network map is not available for {provider} accounts")
 
 
 def _run(account, known, key):

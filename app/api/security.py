@@ -24,6 +24,7 @@ instead of leaving "go find this yourself in AWS/Azure/GCP" implicit.
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from app import export_reports
+from app.api.inventory import load_details
 from app.db import get_connection
 from app.auth.permissions import require_permission
 from app.auth.authorization import get_accessible_account_ids
@@ -140,6 +141,31 @@ def list_findings(
         cursor.close(); conn.close()
 
 
+def _enrich(rows):
+    """Adds what a reader needs to act: the cloud account number, the resource's name and, where the check stores none,
+    its region."""
+    ids = sorted({r["aws_account_id"] for r in rows})
+    if not ids:
+        return
+    marks = ", ".join(["%s"] * len(ids))
+    conn = get_connection(); cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute(f"SELECT id, COALESCE(NULLIF(account_id, ''), subscription_id, project_id) AS ref FROM aws_accounts "
+                    f"WHERE id IN ({marks})", tuple(ids))
+        refs = {a["id"]: a["ref"] for a in cur.fetchall()}
+        cur.execute(f"SELECT aws_account_id, resource_id, name, region FROM resources WHERE aws_account_id IN ({marks})", tuple(ids))
+        known = {(x["aws_account_id"], x["resource_id"]): x for x in cur.fetchall()}
+        named = {(k[0], k[2]): v.get("name") for k, v in load_details(cur, ids).items() if v.get("name")}
+    finally:
+        cur.close(); conn.close()
+    for r in rows:
+        key = (r["aws_account_id"], r.get("resource_id"))
+        row = known.get(key) or {}
+        r["account_ref"] = refs.get(r["aws_account_id"])
+        r["resource_name"] = named.get(key) or row.get("name")
+        r["region"] = r.get("region") or row.get("region")
+
+
 @router.get("/report")
 def findings_report(
     format: str = Query("pdf", pattern="^(pdf|csv)$"),
@@ -160,6 +186,7 @@ def findings_report(
         rows = [r for r in rows if needle in " ".join(str(v or "") for v in (
             r.get("resource_id"), r.get("account_name"), r.get("description"),
             export_reports.CHECK_LABELS.get(r["check_id"], r["check_id"]))).lower()]
+    _enrich(rows)
     scope = (rows[0]["account_name"] if rows else "Selected account") if account_id is not None else "All accounts"
     filters = ", ".join(p for p in (f"status {status}", f"severity {severity}" if severity else None,
                                     export_reports.CHECK_LABELS.get(check_id, check_id) if check_id else None,

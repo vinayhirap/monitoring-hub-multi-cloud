@@ -448,6 +448,10 @@ def _discover_account(account):
     from app.netmap.lambda_links import sync_lambda_links
     sync_lambda_links(session, account, region)
 
+    # Status, size, creation date and real tags of each resource, for the Resources page and its reports.
+    from app.inventory_details import sync_details
+    sync_details(session, account, region)
+
     _reconcile_service_metrics(session, account, region)
 
 

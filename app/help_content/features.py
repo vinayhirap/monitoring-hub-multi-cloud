@@ -151,23 +151,26 @@ def security():
 
 def resources():
     return section("resource-inventory", "Resources", MON, "viewer", "resources.view", [
-        p("Every discovered resource across the accounts you can access. Open it from Resources in the side menu."),
-        ul(["Filter by account and type, or search by name or resource id.",
-            "Each row shows region, state, environment, open alerts and open security findings.",
-            "Download PDF or CSV exports what the filters select. The CSV also has tags.",
-            "The PDF stops at 2,000 rows and says so; the CSV holds more."]),
-    ], "All resources, with PDF and CSV download")
+        p("Every resource in the cloud accounts you can access. Open it from Resources in the side menu. On-Premises servers and "
+          "CloudOps' own monitoring entries are not listed."),
+        ul(["Filter by cloud (AWS first), account and service, or search by name, resource id or tag.",
+            "Each row shows service and type, account, region, status, configuration, creation date and tags, as the cloud reports them. "
+            "For EC2 the date is the last launch.",
+            "The details are read after each discovery run. A dash means the cloud does not report that value.",
+            "Download PDF or CSV exports what the filters select. Neither contains alerts, findings or environment labels.",
+            "The CSV also has account number, ARN, region code, owner tag and all tags. The PDF stops at 3,000 rows and says so."]),
+    ], "Cloud resources, with PDF and CSV download")
 
 
 def topology():
     return section("topology", "Topology", MON, "viewer", "resources.view", [
         p("The dependency picture of one account's resources, for every cloud and On-Prem. Open it from the account's Services page."),
         h("How the page is laid out"),
-        ul(["Linked resources: connected resources stacked together, left to right along the request path: WAF and firewall, "
-            "DNS and CDN, load balancers and APIs, network connectivity, compute and servers, data and storage, messaging.",
+        ul(["Application flow tab. Linked resources: connected resources stacked together, left to right: WAF and firewall, "
+            "DNS and CDN, load balancers and APIs, compute and servers, data and storage, messaging.",
             "No links found yet: resources with no known connection, in the same order.",
-            "Shared services: keys, certificates, identity, backup, logs, network connectivity and similar, which are not a step in the request path.",
-            "Network interfaces are hidden. Long groups can be expanded."]),
+            "Shared services: keys, certificates, identity, backup, logs and similar, which are not a step in the application flow.",
+            "NAT gateways, network interfaces and other network parts are shown on the Network map instead. Long groups can be expanded."]),
         h("Where links come from"),
         ul(["Automatic: ALB target health, and which AWS web ACL (WAF) protects which load balancer, plus relationships found by discovery.",
             "Lambda: triggers come from the function's resource policy. Uses links are inferred from its environment variables, so a "
@@ -179,11 +182,13 @@ def topology():
             "View metrics on a card opens that resource's page.",
             "Auto-refresh reloads every 30 seconds."]),
         h("Network map tab (AWS, Azure, GCP)"),
-        ul(["Shows each VPC or virtual network with its subnets, route tables, gateways, security groups or firewall rules, and what runs where.",
-            "Public: a route to the internet. Private: no direct internet route. No route out: isolated.",
-            "Click anything to highlight its path, for example Lambda, subnet, route table, NAT gateway, internet gateway.",
+        ul(["Each VPC or virtual network is drawn with the internet and internet gateway on top, then public, private and isolated "
+            "tiers, with availability zones as columns. Services outside any network are listed below.",
+            "Click anything to trace it. Animated arrows show inbound traffic, outbound traffic, and what calls or triggers what.",
+            "Notes above a network point out dead routes, a single NAT gateway shared by several zones, and databases in public subnets.",
+            "Route tables and security groups open on demand. Networks with nothing attached are folded away.",
             "Read from the cloud account when opened and cached for 10 minutes; Refresh reads it again. A large account can take a minute.",
-            "If a permission is missing, the page names it and shows the rest."]),
+            "If a permission is missing, the page names it and shows the rest. On-Premises accounts have no network map."]),
         p("Viewing needs resources.view."),
     ], "Resource dependency map")
 

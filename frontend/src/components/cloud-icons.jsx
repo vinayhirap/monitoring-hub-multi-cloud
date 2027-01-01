@@ -40,6 +40,10 @@ import AmazonKinesisDataStreams from "@aws-icons/react/architecture-service/amaz
 import AmazonDataFirehose from "@aws-icons/react/architecture-service/amazon-data-firehose";
 import AmazonEc2AutoScaling from "@aws-icons/react/architecture-service/amazon-ec2-auto-scaling";
 import AmazonVpcNatGateway from "@aws-icons/react/resource/amazon-vpc-nat-gateway";
+import AmazonVpcInternetGateway from "@aws-icons/react/resource/amazon-vpc-internet-gateway";
+import AmazonVpcEndpoints from "@aws-icons/react/resource/amazon-vpc-endpoints";
+import AmazonVpcPeeringConnection from "@aws-icons/react/resource/amazon-vpc-peering-connection";
+import AmazonVpcVpnGateway from "@aws-icons/react/resource/amazon-vpc-vpn-gateway";
 import AwsTransitGateway from "@aws-icons/react/architecture-service/aws-transit-gateway";
 import AmazonRoute53 from "@aws-icons/react/architecture-service/amazon-route-53";
 import AwsWaf from "@aws-icons/react/architecture-service/aws-waf";
@@ -183,6 +187,10 @@ const AWS_ICON = {
   firehose:            AmazonDataFirehose,
   autoscaling:         AmazonEc2AutoScaling,
   natgateway:          AmazonVpcNatGateway,
+  internetgateway:     AmazonVpcInternetGateway,
+  vpcendpoint:         AmazonVpcEndpoints,
+  vpcpeering:          AmazonVpcPeeringConnection,
+  vpngateway:          AmazonVpcVpnGateway,
   transitgateway:      AwsTransitGateway,
   route53:             AmazonRoute53,
   wafv2:               AwsWaf,

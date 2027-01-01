@@ -124,7 +124,8 @@ def build(session, region, known):
             if state != "terminated":
                 res.append(resource(i["InstanceId"], "ec2", _name(i), i.get("VpcId"), [i.get("SubnetId")],
                                     [g["GroupId"] for g in i.get("SecurityGroups", [])], state,
-                                    " / ".join(x for x in (i.get("PrivateIpAddress"), i.get("PublicIpAddress")) if x)))
+                                    " / ".join(x for x in (i.get("PrivateIpAddress"), i.get("PublicIpAddress")) if x),
+                                    public=i.get("PublicIpAddress")))
 
     elbv2 = session.client("elbv2", region_name=region)
     groups = safe("Target groups", lambda: _pages(elbv2, "describe_target_groups", "TargetGroups"))
@@ -132,7 +133,7 @@ def build(session, region, known):
         subnets = [z.get("SubnetId") for z in lb.get("AvailabilityZones", [])]
         res.append(resource(lb["LoadBalancerArn"], "elb", lb["LoadBalancerName"], lb.get("VpcId"), subnets,
                             lb.get("SecurityGroups", []), (lb.get("State") or {}).get("Code"),
-                            f"{lb.get('Type')} {lb.get('Scheme')}"))
+                            f"{lb.get('Type')} {lb.get('Scheme')}", public=lb.get("Scheme") == "internet-facing"))
     group_lbs = {}
     for tg in groups:
         arns = tg.get("LoadBalancerArns", [])
@@ -164,7 +165,7 @@ def build(session, region, known):
         res.append(resource(db["DBInstanceIdentifier"], "rds", db["DBInstanceIdentifier"], group.get("VpcId"),
                             [s["SubnetIdentifier"] for s in group.get("Subnets", [])],
                             [g["VpcSecurityGroupId"] for g in db.get("VpcSecurityGroups", [])],
-                            db.get("DBInstanceStatus"), db.get("Engine")))
+                            db.get("DBInstanceStatus"), db.get("Engine"), public=db.get("PubliclyAccessible")))
 
     cache = session.client("elasticache", region_name=region)
     cache_groups = {g["CacheSubnetGroupName"]: g for g in

@@ -27,8 +27,12 @@ const byName = (a, b) =>
   (a.instance_state === "stopped") - (b.instance_state === "stopped")
   || label(a).localeCompare(label(b), undefined, { numeric: true });
 
+// Network plumbing is drawn on the Network map, where its place is visible; here it would only be an unlinked card.
+export const NETWORK_MAP_TYPES = new Set(["eni", "natgateway", "nat_gateway", "network_natgateways", "network_virtualnetworks",
+  "network_networksecuritygroups", "network_routetables", "network_networkinterfaces"]);
+
 export function buildLayout(allNodes, allEdges) {
-  const hidden = new Set(allNodes.filter(n => n.resource_type === "eni").map(n => n.resource_id));
+  const hidden = new Set(allNodes.filter(n => NETWORK_MAP_TYPES.has(n.resource_type)).map(n => n.resource_id));
   const nodes = allNodes.filter(n => !hidden.has(n.resource_id));
   const edges = allEdges.filter(e => !hidden.has(e.source_resource_id) && !hidden.has(e.target_resource_id));
   const byId = new Map(nodes.map(n => [n.resource_id, n]));

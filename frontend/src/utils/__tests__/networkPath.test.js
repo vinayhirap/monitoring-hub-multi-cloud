@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { tracePath, describePath } from "../networkPath.js";
+import { tracePath, describePath, flowEdges, observations } from "../networkPath.js";
 
 const route = (destination, target, target_kind) => ({ destination, target, target_kind });
 const res = (id, subnet_ids = [], sg_ids = []) => ({ id, name: id, type: "x", vpc_id: subnet_ids.length ? "vpc" : null, subnet_ids, sg_ids });
@@ -28,4 +28,16 @@ test("selecting the NAT gateway shows who goes out through it", () => {
 test("path text names the way out", () => {
   assert.match(describePath(map, "fn")[0], /app .*rt-app .*NATGW nat then igw/);
   assert.match(describePath(map, "queue")[0], /Not attached/);
+});
+
+test("flow arrows go lambda -> NAT -> IGW -> internet, with the trigger as a link", () => {
+  const edges = flowEdges(map, "fn").map(e => `${e.kind}:${e.from}>${e.to}`);
+  assert.deepEqual(edges.sort(), ["link:queue>fn", "out:fn@app>nat", "out:igw>internet:vpc", "out:nat>igw"]);
+});
+
+test("a dead route is reported and not followed", () => {
+  const broken = structuredClone(map);
+  broken.vpcs[0].route_tables[0].routes[0].state = "blackhole";
+  assert.ok(!tracePath(broken, "pub").has("igw"));
+  assert.match(observations(broken, broken.vpcs[0])[0].text, /dead route/);
 });

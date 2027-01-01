@@ -5,6 +5,8 @@ from app import export_reports
 from app.netmap import lambda_links
 from app.netmap.aws import build, parse_route
 from app.netmap.model import exposure
+from app.cloud_catalog import describe
+from app import inventory_details
 
 LONG_ID = ("/subscriptions/1b2c3d4e-1111-2222-3333-444455556666/resourceGroups/rg-production-central-india/providers/"
            "Microsoft.Network/networkSecurityGroups/nsg-application-tier-frontend-01")
@@ -75,6 +77,7 @@ def test_reports_keep_the_whole_resource_id_and_neutralise_formulas():
            "resource_id": LONG_ID, "status": "open", "first_seen_at": datetime(2026, 12, 1), "last_seen_at": None, "description": "d"}
     text = export_reports.findings_csv([row])
     assert LONG_ID in text and "\r\n'=cmd," in text
+    assert "Recommended action" in text
     assert export_reports.findings_pdf([row], scope_label="All accounts", filter_label="status open").startswith(b"%PDF")
     assert export_reports.inventory_pdf([], scope_label="All accounts", filter_label="All").startswith(b"%PDF")
     assert export_reports.tag_text('{"env": "prod", "lock_token": "x", "_replica_source": "y"}') == "env=prod"
@@ -94,3 +97,31 @@ def test_slow_network_read_answers_collecting_then_returns_the_map(monkeypatch):
     assert service.get_network_map(account, {}, wait=0.05) == {"status": "collecting"}
     release.set()
     assert service.get_network_map(account, {}, wait=5)["vpcs"] == []
+
+
+def test_a_deleted_internet_gateway_does_not_make_a_subnet_public():
+    dead = parse_route({"DestinationCidrBlock": "0.0.0.0/0", "GatewayId": "igw-1", "State": "blackhole"})
+    assert exposure([dead]) == "isolated"
+
+
+def test_resource_report_has_cloud_facts_only():
+    row = {"account_id": 1, "account_name": "A", "account_ref": "111122223333", "provider": "aws", "resource_type": "logs",
+           "resource_id": "/aws/lambda/x", "name": "/aws/lambda/x", "region": "ap-south-1", "instance_state": "unknown",
+           "tags": '{"arn": "made-up-by-discovery"}'}
+    plain = describe(row, None)
+    assert (plain["status"], plain["service"], plain["kind"], plain["name"]) == ("Active", "Amazon CloudWatch", "Log group", "/aws/lambda/x")
+    assert (plain["tagged"], plain["tags"]) == ("", "")          # tags not read yet: not reported as "No"
+    full = describe(row, {"state": "Active", "config": "retention 30 days", "created": "2025-01-09",
+                          "tags": {"Owner": "ops", "aws:cloudformation:stack-name": "s"}})
+    assert (full["tagged"], full["owner"], full["tags"]) == ("Yes", "ops", "Owner=ops")
+    text = export_reports.inventory_csv([full]).lower()
+    assert "unknown" not in text and "alert" not in text and "environment" not in text
+
+
+def test_details_collector_records_what_it_can_and_names_what_it_cannot():
+    session = _Session({"logs": {"describe_log_groups": {"logGroups": [
+        {"logGroupName": "/a", "creationTime": 1736380800000, "storedBytes": 2048, "arn": "arn:aws:logs:r:1:log-group:/a:*"}]}}})
+    rows, failed = inventory_details.collect(session, "ap-south-1", "111122223333")
+    assert rows[("logs", "/a")]["config"] == "never expires, 2.0 KB stored"
+    assert rows[("logs", "/a")]["created"] == "2025-01-09"
+    assert any(f.startswith("ec2:") for f in failed)

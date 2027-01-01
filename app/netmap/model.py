@@ -13,16 +13,17 @@ def new_vpc(vpc_id, name=None, cidr=None, is_default=False):
             "subnets": [], "route_tables": [], "gateways": [], "security_groups": []}
 
 
-def resource(rid, rtype, name=None, vpc_id=None, subnet_ids=(), sg_ids=(), state=None, detail=None):
+def resource(rid, rtype, name=None, vpc_id=None, subnet_ids=(), sg_ids=(), state=None, detail=None, public=False):
     return {"id": rid, "type": rtype, "name": name or str(rid).split("/")[-1], "vpc_id": vpc_id,
             "subnet_ids": sorted({s for s in subnet_ids if s}), "sg_ids": sorted({s for s in sg_ids if s}),
-            "state": state, "detail": detail}
+            "state": state, "detail": detail, "public": bool(public)}
 
 
 def exposure(routes):
     """public = default route to an internet gateway; private = default route elsewhere (NAT, firewall, transit);
-    isolated = no default route."""
-    defaults = [r for r in routes if r.get("destination") in DEFAULT_ROUTES]
+    isolated = no default route. A blackhole route (its gateway was deleted) carries no traffic, so it does not count."""
+    defaults = [r for r in routes if r.get("destination") in DEFAULT_ROUTES
+                and "blackhole" not in (r.get("state"), r.get("target_kind"))]
     if any(r.get("target_kind") == "igw" for r in defaults):
         return "public"
     return "private" if defaults else "isolated"
