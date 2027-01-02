@@ -92,7 +92,7 @@ export default function Login() {
   const locked = remaining > 0;
   const capsHandler = e => setCaps(!!(e && e.getModifierState && e.getModifierState("CapsLock")));
 
-  // "login" | "forgot" | "reset" | "change"
+  // "login" | "forgot" | "reset"
   // Opened from the emailed link (/reset-password?token=...)? Start on the reset form with the token filled in.
   const [resetLink] = useState(() => readResetLink(window.location.pathname, window.location.search));
   const [mode, setMode] = useState(resetLink ? "reset" : "login");
@@ -116,14 +116,9 @@ export default function Login() {
   const [newPw2,       setNewPw2]       = useState("");
   const [showNewPw,    setShowNewPw]    = useState(false);
 
-  // change-password state
-  const [currentPw,    setCurrentPw]    = useState("");
-  const [showCurrentPw, setShowCurrentPw] = useState(false);
-
   function resetTransientState() {
     setError(""); setInfo(""); setPassword("");
     setTokenInput(""); setNewPw(""); setNewPw2("");
-    setCurrentPw("");
   }
 
   function goTo(nextMode) {
@@ -258,48 +253,10 @@ export default function Login() {
     }
   }
 
-  async function handleChangeSubmit(e) {
-    e.preventDefault();
-    if (!username.trim() || !currentPw || !newPw || !newPw2) {
-      setError("All fields are required.");
-      return;
-    }
-    if (newPw !== newPw2) {
-      setError("New passwords don't match.");
-      return;
-    }
-    if (newPw.length < 8) {
-      setError("New password must be at least 8 characters.");
-      return;
-    }
-    setLoading(true);
-    setError(""); setInfo("");
-    try {
-      const res  = await fetch("/api/auth/change-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: username.trim(),
-          current_password: currentPw,
-          new_password: newPw,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Change failed");
-      goTo("login");
-      setInfo("Password changed. Sign in with your new password.");
-    } catch (err) {
-      setError(err.message || "Could not change password.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   const titles = {
     login:  ["Welcome back",       "Sign in to continue to CloudOps"],
     forgot: ["Forgot password",    "Enter your username and we'll email you a reset link"],
     reset:  ["Reset password",     "Choose a new password (paste the reset token if it isn't filled in)"],
-    change: ["Change password",    "Enter your current password and choose a new one"],
   };
   const [title, desc] = titles[mode];
 
@@ -373,9 +330,6 @@ export default function Login() {
             <div className="login-links-row">
               <button type="button" className="login-link" onClick={() => goTo("forgot")}>
                 Forgot password?
-              </button>
-              <button type="button" className="login-link login-link-tertiary" onClick={() => goTo("change")}>
-                Change password
               </button>
             </div>
 
@@ -495,60 +449,6 @@ export default function Login() {
           </form>
         )}
 
-        {/* ── CHANGE PASSWORD (knows current password) ────────── */}
-        {mode === "change" && (
-          <form className="login-form" onSubmit={handleChangeSubmit} noValidate>
-            <div className="login-field">
-              <label htmlFor="cp-username">Username</label>
-              <div className="login-input-wrap">
-                <span className="login-input-icon">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-                    <circle cx="12" cy="7" r="4"/>
-                  </svg>
-                </span>
-                <input
-                  id="cp-username"
-                  type="text"
-                  className="login-input"
-                  placeholder="Enter username"
-                  value={username}
-                  onChange={e => { setUsername(e.target.value); setError(""); }}
-                  autoComplete="username"
-                  autoFocus
-                  disabled={loading}
-                />
-              </div>
-            </div>
-            <PwField
-              id="current-password" label="Current password" placeholder="Enter current password"
-              value={currentPw} onChange={e => { setCurrentPw(e.target.value); setError(""); }}
-              show={showCurrentPw} onToggle={() => setShowCurrentPw(v => !v)}
-              autoComplete="current-password" disabled={loading}
-            />
-            <PwField
-              id="cp-new-password" label="New password" placeholder="At least 8 characters"
-              value={newPw} onChange={e => { setNewPw(e.target.value); setError(""); }}
-              show={showNewPw} onToggle={() => setShowNewPw(v => !v)}
-              autoComplete="new-password" disabled={loading}
-            />
-            <PwField
-              id="cp-new-password-confirm" label="Confirm new password" placeholder="Re-enter new password"
-              value={newPw2} onChange={e => { setNewPw2(e.target.value); setError(""); }}
-              show={showNewPw} onToggle={() => setShowNewPw(v => !v)}
-              autoComplete="new-password" disabled={loading}
-            />
-
-            {error && <div className="login-error" role="alert">{error}</div>}
-
-            <button type="submit" className={`login-btn ${loading ? "login-btn-loading" : ""}`} disabled={loading}>
-              {loading ? (<><span className="login-spinner" />Updating…</>) : "Change Password →"}
-            </button>
-            <button type="button" className="login-link login-link-back" onClick={() => goTo("login")}>
-              ← Back to sign in
-            </button>
-          </form>
-        )}
           </div>
         </div>
 

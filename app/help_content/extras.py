@@ -62,7 +62,7 @@ def signin():
         p("You sign in with a username and password, or with single sign-on (SSO) when your administrator has turned it on. "
           "A session lasts 12 hours; signing out ends it on the server too, not only in your browser."),
         h("Password"),
-        ul(["Change password is on the sign-in page: enter your current password and choose a new one.",
+        ul(["To change your password, sign in, open the menu under your name (top right) and choose Change password.",
             "Forgot password on the sign-in page sends a reset link by email. The link is never shown on screen, it works for 30 minutes, "
             "and only one reset email is sent per account per minute. This needs SMTP configured on the server.",
             "The sign-in page always gives the same reply whether or not the username exists, so it cannot be used to find usernames."]),

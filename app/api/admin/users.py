@@ -595,7 +595,7 @@ def _issue_reset_link(user_id: int, hours: int = 24) -> str:
 def _load_manageable_target(conn, user_id: int, current_user: dict) -> dict:
     cursor = conn.cursor(dictionary=True)
     cursor.execute(
-        "SELECT id, username, role, email, active FROM users WHERE id = %s", (user_id,)
+        "SELECT id, username, role, email, active, auth_source FROM users WHERE id = %s", (user_id,)
     )
     target = cursor.fetchone()
     cursor.close()
@@ -720,6 +720,9 @@ def admin_reset_password(user_id: int, current_user: dict = Depends(require_perm
         target = _load_manageable_target(conn, user_id, current_user)
     finally:
         conn.close()
+
+    if target.get("auth_source") == "sso":
+        raise HTTPException(status_code=409, detail="This account signs in with SSO, so it has no local password to reset")
 
     link = _issue_reset_link(user_id)
     emailed = False

@@ -185,7 +185,7 @@ def test_delete_user_rolls_back_and_returns_409_when_db_refuses():
 # ───────────────────────── deactivate / activate ─────────────────────────
 
 def _target(role="viewer", active=1):
-    return [(contains("SELECT id, username, role, email, active FROM users WHERE id"),
+    return [(contains("SELECT id, username, role, email, active, auth_source FROM users WHERE id"),
              [{"id": 4, "username": "victim", "role": role, "email": None, "active": active}])]
 
 
@@ -237,7 +237,7 @@ def test_admin_reset_returns_link_once_when_email_not_sent():
 def test_admin_reset_emails_and_does_not_return_link_when_configured():
     sent = []
     row = [{"id": 4, "username": "victim", "role": "viewer", "email": "v@x.io", "active": 1}]
-    users, _ = _users([(contains("SELECT id, username, role, email, active FROM users WHERE id"), row),
+    users, _ = _users([(contains("SELECT id, username, role, email, active, auth_source FROM users WHERE id"), row),
                        (contains("INSERT INTO password_reset_tokens"), None)], mailer_configured=True, sent=sent)
     out = users.admin_reset_password(4, current_user=ADMIN)
     assert out["email_sent"] is True and "reset_link" not in out and len(sent) == 1

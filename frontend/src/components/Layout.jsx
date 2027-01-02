@@ -9,6 +9,7 @@ import { useWebSocket } from "../hooks/useWebSocket";
 import "./Layout.css";
 import "./shared-controls.css";
 import ErrorBoundary from "./ErrorBoundary";
+import ChangePasswordDialog from "./ChangePasswordDialog";
 import { Breadcrumb, LiveChip, UserMenu, ScopeSwitcher, NotificationBell, CommandPalette } from "./shell";
 import { useAccountsIndex } from "../hooks/useAccountsIndex";
 import { StatusBeacon } from "./ui";
@@ -92,6 +93,7 @@ export default function Layout() {
   const closeDrawer = () => { if (window.innerWidth < 900) setNavOpen(false); };
   const [compact, setCompact] = useState(() => { try { return localStorage.getItem("mh:density") === "compact"; } catch { return false; } });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
   const accountRows = useAccountsIndex(true);
   const [lastOkAt, setLastOkAt] = useState(null);   // last successful counts poll (drives the Live/Stale chip)
   const { isConnected: wsUp } = useWebSocket("alerts");
@@ -302,6 +304,7 @@ export default function Layout() {
               onToggleDensity={() => setCompact(c => !c)}
               timezone={timezone}
               onTimezone={setTimezone}
+              onChangePassword={() => setPwOpen(true)}
               onLogout={handleLogout}
             />
           </div>
@@ -312,6 +315,7 @@ export default function Layout() {
         </main>
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} pages={visibleNav} rows={accountRows}
           canSmartSearch={visibleNav.some(n => n.to === "/search")} />
+        {pwOpen && <ChangePasswordDialog username={user?.username ?? ""} onClose={() => setPwOpen(false)} />}
       </div>
     </div>
   );

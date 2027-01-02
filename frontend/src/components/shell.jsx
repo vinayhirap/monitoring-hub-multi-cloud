@@ -81,7 +81,7 @@ export function LiveChip({ connected, lastOkAt, now }) {
 }
 
 /** Theme, timezone, logout in one menu. All handlers come from Layout. */
-export function UserMenu({ username, role, dark, onToggleTheme, compact, onToggleDensity, timezone, onTimezone, onLogout }) {
+export function UserMenu({ username, role, dark, onToggleTheme, compact, onToggleDensity, timezone, onTimezone, onChangePassword, onLogout }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -111,6 +111,7 @@ export function UserMenu({ username, role, dark, onToggleTheme, compact, onToggl
               {Object.entries(TIMEZONE_OPTIONS).map(([k, o]) => <option key={k} value={k}>{o.label}</option>)}
             </select>
           </label>
+          <button type="button" role="menuitem" className="um-item" onClick={() => { setOpen(false); onChangePassword(); }}>Change password</button>
           <button type="button" role="menuitem" className="um-item um-danger" onClick={onLogout}>Log out</button>
         </div>
       )}

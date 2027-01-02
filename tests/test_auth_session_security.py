@@ -361,7 +361,7 @@ class _AuthCursor:
             st.users[p[1]]["pw"] = p[0]; st.users[p[1]]["token_version"] += 1
         elif sql.startswith("SELECT token_version"):
             self._r = [{"token_version": st.users[p[0]]["token_version"]}]
-        elif sql.startswith("SELECT id, password AS pw"):
+        elif sql.startswith("SELECT id, auth_source, password AS pw"):
             self._r = [{"id": u["id"], "pw": u["pw"]} for u in st.users.values() if u["username"] == p[0]]
         else:
             raise AssertionError(f"unexpected SQL: {sql}")

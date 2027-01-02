@@ -33,6 +33,8 @@ RESET_TOKEN_TTL_MINUTES = 30
 # alone doesn't stop a distributed mail-bomb of one victim).
 RESET_REQUEST_COOLDOWN_SECONDS = 60
 
+_SSO_PASSWORD = "This account signs in with SSO. Change the password at your identity provider."
+
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _dummy_hash_cache = None
 
@@ -149,7 +151,7 @@ def login(request: Request, response: Response, payload: dict = Body(...)):
         cursor = conn.cursor(dictionary=True)
         try:
             cursor.execute(
-                "SELECT id, username, role, token_version, password AS pw "
+                "SELECT id, username, role, token_version, auth_source, password AS pw "
                 "FROM users WHERE username = %s AND active = 1",
                 (username,)
             )
@@ -167,6 +169,11 @@ def login(request: Request, response: Response, payload: dict = Body(...)):
     if not _verify_password(password, user["pw"]):
         _write_audit(username, "Login failed", request=request,
                       payload={"username": username, "reason": "incorrect password"})
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    if user.get("auth_source") == "sso":
+        _write_audit(username, "Login failed", request=request,
+                      payload={"username": username, "reason": "SSO account used a local password"})
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     record_login_success(request, username)
@@ -247,10 +254,13 @@ def change_password(response: Response, payload: dict = Body(...),
         cursor = conn.cursor(dictionary=True)
         try:
             cursor.execute(
-                "SELECT id, password AS pw FROM users WHERE username = %s AND active = 1",
+                "SELECT id, auth_source, password AS pw FROM users WHERE username = %s AND active = 1",
                 (username,),
             )
             user = cursor.fetchone()
+
+            if user and user.get("auth_source") == "sso":
+                raise HTTPException(status_code=400, detail=_SSO_PASSWORD)
 
             if not user or not _verify_password(current_pw, user["pw"]):
                 raise HTTPException(status_code=401, detail="Current password is incorrect")
@@ -340,10 +350,12 @@ def forgot_password(request: Request, background_tasks: BackgroundTasks,
         cursor = conn.cursor(dictionary=True)
         try:
             cursor.execute(
-                "SELECT id, email, role FROM users WHERE username = %s AND active = 1",
+                "SELECT id, email, role, auth_source FROM users WHERE username = %s AND active = 1",
                 (username,),
             )
             user = cursor.fetchone()
+            if user and user.get("auth_source") == "sso":
+                user = None   # same generic answer; their password lives at the identity provider
 
             if user:
                 # Per-account cooldown: at most one reset mail per minute per user.
@@ -422,7 +434,7 @@ def reset_password(request: Request, payload: dict = Body(...)):
                 SELECT prt.id AS token_id, prt.user_id, prt.expires_at, u.username, u.role
                 FROM password_reset_tokens prt
                 JOIN users u ON u.id = prt.user_id
-                WHERE prt.token IN ({placeholders}) AND u.active = 1
+                WHERE prt.token IN ({placeholders}) AND u.active = 1 AND u.auth_source <> 'sso'
                 """,
                 tuple(candidates),
             )
