@@ -12,5 +12,6 @@ Take a before/after snapshot on prod for each step.
 - [x] D. CI runs tests and the frontend build
 - [x] E. Safe redeploy, no VictoriaMetrics check, nightly DB backup (scripts/db_backup.sh)
 - [ ] F. WebSocket fixes and Redis status in health
+      (built: app/main.py, app/ws/, api/health.py, useWebSocket.js; waiting for dev and prod check)
 - [ ] Later: one deploy script with rollback; repo cleanup (including the
       switched-off VictoriaMetrics sync and client, once installers no longer patch them)

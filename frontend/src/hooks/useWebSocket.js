@@ -26,12 +26,20 @@ function getOrCreate(channel) {
     // retries quickly rather than inheriting a long prior delay.
     _backoffMs[channel] = BACKOFF_INITIAL_MS;
     notifyStatus(channel, true);
+    // A half-open connection (laptop sleep, dropped network) still looks OPEN. Count unanswered pings rather
+    // than elapsed time, because background tabs run timers far less often.
+    let unanswered = 0;
+    socket._alive = () => { unanswered = 0; };
     socket._ping = setInterval(() => {
-      if (socket.readyState === WebSocket.OPEN) socket.send("ping");
+      if (socket.readyState !== WebSocket.OPEN) return;
+      if (unanswered >= 3) { socket.close(); return; }
+      unanswered += 1;
+      socket.send("ping");
     }, 10000);
   };
 
   socket.onmessage = (e) => {
+    socket._alive?.();
     try {
       const data = JSON.parse(e.data);
       if (data.type === "pong") return;

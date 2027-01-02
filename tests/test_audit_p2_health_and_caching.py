@@ -48,6 +48,7 @@ def _health(conn):
     mod = load_module("app/api/health.py")
     # job heartbeats have their own tests (test_job_heartbeats.py); here they are healthy unless a test says otherwise
     mod.heartbeat = types.SimpleNamespace(report=lambda: {"status": "ok", "problems": [], "items": []})
+    mod._redis_status = lambda: {"status": "ok"}
     return mod
 
 
@@ -88,6 +89,13 @@ def test_detail_degraded_when_a_background_job_is_stale():
         report=lambda: {"status": "degraded", "problems": ["escalation"], "items": []})
     d = mod.detail(current_user={"role": "admin"})
     assert d["status"] == "degraded" and d["jobs"]["problems"] == ["escalation"]
+
+
+def test_detail_degraded_when_redis_is_unreachable():
+    mod = _health(_Conn(row=_row()))
+    mod._redis_status = lambda: {"status": "degraded", "reachable": False}
+    d = mod.detail(current_user={"role": "admin"})
+    assert d["status"] == "degraded" and d["live_updates"]["reachable"] is False
 
 
 def test_detail_degraded_when_an_account_is_stale():

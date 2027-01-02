@@ -310,6 +310,20 @@ def root():
     return {"status": "ok", "version": "0.3.0"}
 
 
+def _ws_close_code(exc) -> int:
+    """4401 = log in again (the browser stops retrying). 1013 = try again later: the session check itself
+    failed (database busy or down), which must not end live updates for good."""
+    return 1013 if getattr(exc, "status_code", None) == 503 else 4401
+
+
+async def _reject_ws(websocket, code):
+    # A browser only sees the close code if the handshake was accepted; without this a 4401 looks like a network
+    # error and it retries forever. A 1013 is deliberately not accepted, so the browser's retry delay keeps growing.
+    if code == 4401:
+        await websocket.accept()
+    await websocket.close(code=code)
+
+
 @app.websocket("/ws/{channel}")
 async def websocket_endpoint(websocket: WebSocket, channel: str):
     # SECURITY: this endpoint previously accepted every connection with
@@ -354,21 +368,23 @@ async def websocket_endpoint(websocket: WebSocket, channel: str):
         await websocket.close(code=4404)
         return
 
+    from starlette.concurrency import run_in_threadpool
+
     token = websocket.cookies.get(COOKIE_NAME)
     if not token:
-        await websocket.close(code=4401)
+        await _reject_ws(websocket, 4401)
         return
     try:
         claims = decode_token(token)
-        validate_session_claims(claims)
-    except Exception:
-        await websocket.close(code=4401)
+        # in a worker thread: this can query the database, which must not block the event loop
+        await run_in_threadpool(validate_session_claims, claims)
+    except Exception as e:
+        await _reject_ws(websocket, _ws_close_code(e))
         return
 
     # Per-connection account scope (see ws/manager.py). Fail CLOSED: if the
     # scope cannot be resolved, deliver nothing account-specific.
     try:
-        from starlette.concurrency import run_in_threadpool
         from app.auth.authorization import get_accessible_account_ids
         accessible = await run_in_threadpool(get_accessible_account_ids, claims)
     except Exception:
@@ -384,13 +400,15 @@ async def websocket_endpoint(websocket: WebSocket, channel: str):
                 # role change that happens mid-connection closes the socket
                 # within ~10s instead of only at the JWT's 12h expiry.
                 try:
-                    validate_session_claims(claims)
-                except Exception:
-                    await websocket.close(code=4401)
-                    ws_manager.disconnect(websocket, channel)
+                    await run_in_threadpool(validate_session_claims, claims)
+                except Exception as e:
+                    await websocket.close(code=_ws_close_code(e))
                     return
                 await websocket.send_text('{"type":"pong"}')
     except WebSocketDisconnect:
+        pass
+    finally:
+        # every exit, including an unexpected error, must remove the socket from the broadcast list
         ws_manager.disconnect(websocket, channel)
 
 

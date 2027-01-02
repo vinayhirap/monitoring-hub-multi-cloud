@@ -205,3 +205,17 @@ def test_still_valid_session_keeps_getting_pongs():
     asyncio.run(mod.websocket_endpoint(ws, "alerts"))
     assert ws.sent == ['{"type":"pong"}'] * 3 and ws.closed_code is None
     assert disconnects == [(ws, "alerts")]          # normal disconnect (queue exhausted) still cleans up
+
+
+def test_session_check_failure_says_try_later_not_log_in_again():
+    """A 503 from the session check must not make the browser give up (audit 01-F)."""
+    import asyncio
+    from fastapi import HTTPException
+
+    def busy(claims):
+        raise HTTPException(status_code=503, detail="Session check temporarily unavailable")
+
+    mod, _, connects, _ = _load_main(decode_token=lambda t: {"id": 1}, validate_session_claims=busy)
+    ws = _FakeWebSocket(cookies={"mh_session": "t"})
+    asyncio.run(mod.websocket_endpoint(ws, "alerts"))
+    assert ws.closed_code == 1013 and not ws.accepted and connects == []

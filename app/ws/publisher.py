@@ -13,7 +13,9 @@ def get_redis():
     if _client is None:
         try:
             import redis  # lazy import — avoids startup warning
-            _client = redis.Redis(host="127.0.0.1", port=6379, decode_responses=True)
+            # timeouts: publish() runs inside collector and API threads, which a hung Redis must not block
+            _client = redis.Redis(host="127.0.0.1", port=6379, decode_responses=True,
+                                  socket_connect_timeout=1, socket_timeout=2)
             _client.ping()
             logger.info("Redis publisher connected")
         except Exception as e:

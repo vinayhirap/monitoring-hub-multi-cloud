@@ -1,10 +1,13 @@
 # app/ws/manager.py
+import asyncio
 from fastapi import WebSocket
 from typing import Dict, List
 import json
 import logging
 
 logger = logging.getLogger(__name__)
+
+SEND_TIMEOUT_SECONDS = 5
 
 # Fixed set of channels this app actually serves. app/main.py's
 # websocket_endpoint validates {channel} against this before ever
@@ -53,23 +56,31 @@ class ConnectionManager:
     async def broadcast(self, channel: str, data: dict):
         if channel not in self.active_connections:
             return
-        dead = []
         message = json.dumps(data)
         account_id = data.get("account_id") if isinstance(data, dict) else None
+        targets = []
         for ws in self.active_connections[channel]:
             if account_id is not None:
                 scope = self._scopes.get(ws)
                 if scope is not None and account_id not in scope:
                     continue
-            try:
-                await ws.send_text(message)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            try:
-                self.active_connections[channel].remove(ws)
-            except ValueError:
-                pass
+            targets.append(ws)
+        # all at once and with a limit, so one slow or half-dead browser cannot delay everyone else
+        sent = await asyncio.gather(*(self._send(ws, message) for ws in targets))
+        for ws, ok in zip(targets, sent):
+            if not ok:
+                self.disconnect(ws, channel)
+                try:
+                    await asyncio.wait_for(ws.close(code=1013), 1)
+                except Exception:
+                    pass
+
+    async def _send(self, ws, message) -> bool:
+        try:
+            await asyncio.wait_for(ws.send_text(message), SEND_TIMEOUT_SECONDS)
+            return True
+        except Exception:
+            return False
 
     async def broadcast_all(self, data: dict):
         for channel in self.active_connections:

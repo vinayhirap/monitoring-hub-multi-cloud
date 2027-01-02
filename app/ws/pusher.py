@@ -7,10 +7,16 @@ import logging
 logger = logging.getLogger(__name__)
 REDIS_URL = "redis://127.0.0.1:6379"
 _stop = False
+_subscribed = False
+
+
+def listener_connected() -> bool:
+    """Is this worker receiving live updates from Redis right now?"""
+    return _subscribed
 
 
 async def redis_listener():
-    global _stop
+    global _stop, _subscribed
     _stop = False
 
     while not _stop:
@@ -31,6 +37,7 @@ async def redis_listener():
                 "channel:alerts",
                 "channel:metrics",
             )
+            _subscribed = True
             logger.info("Redis listener active")
 
             async for message in pubsub.listen():
@@ -51,8 +58,9 @@ async def redis_listener():
         except Exception as e:
             if _stop:
                 break
-            logger.warning(f"Redis unavailable: {e} — retry in 10s")
+            logger.warning(f"Redis unavailable: {e} — retrying")
         finally:
+            _subscribed = False
             # Suppress event loop closed errors during cleanup
             if pubsub:
                 try:

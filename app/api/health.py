@@ -66,6 +66,29 @@ def ready():
     return JSONResponse(status_code=503, content={"status": "unavailable"})
 
 
+def _redis_status():
+    """Redis carries live updates and rate limits. Never raises. Per worker: `listener` and `clients` describe
+    only the worker that answered."""
+    try:
+        import redis
+        client = redis.Redis(host="127.0.0.1", port=6379, socket_connect_timeout=1, socket_timeout=1)
+        try:
+            client.ping()
+        finally:
+            client.close()
+        reachable = True
+    except Exception:
+        reachable = False
+    try:
+        from app.ws.manager import ws_manager
+        from app.ws.pusher import listener_connected
+        listening, clients = listener_connected(), sum(ws_manager.connection_count().values())
+    except Exception:
+        listening, clients = None, None
+    status = "ok" if reachable and listening is not False else "degraded"
+    return {"status": status, "reachable": reachable, "listener": listening, "clients": clients}
+
+
 def _collector_freshness():
     """-> dict with per-fleet freshness, or {"error": ...} if the query fails."""
     try:
@@ -125,11 +148,15 @@ def detail(current_user: dict = Depends(require_permission("operations.view"))):
     jobs = heartbeat.report() if ok else {"status": "unknown", "problems": [], "items": []}
     if ok and jobs["status"] in ("degraded", "unknown"):
         overall = "degraded"
+    live = _redis_status()
+    if ok and live["status"] != "ok":
+        overall = "degraded"
     return {
         "status": overall,
         "version": VERSION,
         "database": {"ok": ok, "latency_ms": latency},
         "collector": collector,
         "jobs": jobs,
+        "live_updates": live,
         "llm_summaries_enabled": os.getenv("LLM_SUMMARY_ENABLED", "false").lower() == "true",
     }
