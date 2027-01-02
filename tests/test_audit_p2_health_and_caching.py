@@ -6,6 +6,7 @@ Audit Phase 2 (C3, C5):
   * fleet-summary/fleet-detail share one cached capacity forecast per scope
 """
 import sys
+import types
 import threading
 import time
 
@@ -44,7 +45,10 @@ class _Conn:
 def _health(conn):
     install_stub("app.auth.permissions", require_permission=lambda code: (lambda: None))
     install_stub("app.db", get_connection=lambda: conn)
-    return load_module("app/api/health.py")
+    mod = load_module("app/api/health.py")
+    # job heartbeats have their own tests (test_job_heartbeats.py); here they are healthy unless a test says otherwise
+    mod.heartbeat = types.SimpleNamespace(report=lambda: {"status": "ok", "problems": [], "items": []})
+    return mod
 
 
 def test_live_needs_no_database():
@@ -76,6 +80,14 @@ def test_detail_ok_when_all_accounts_fresh():
     d = mod.detail(current_user={"role": "admin"})
     assert d["status"] == "ok" and d["collector"]["status"] == "ok"
     assert d["database"]["ok"] is True
+
+
+def test_detail_degraded_when_a_background_job_is_stale():
+    mod = _health(_Conn(row=_row()))
+    mod.heartbeat = types.SimpleNamespace(
+        report=lambda: {"status": "degraded", "problems": ["escalation"], "items": []})
+    d = mod.detail(current_user={"role": "admin"})
+    assert d["status"] == "degraded" and d["jobs"]["problems"] == ["escalation"]
 
 
 def test_detail_degraded_when_an_account_is_stale():

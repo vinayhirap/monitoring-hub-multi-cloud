@@ -20,6 +20,7 @@ execute() is also what POST /api/email-center/schedules/{id}/run calls ("run now
 import logging
 import os
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
 
 from app.audit import write_audit
@@ -196,11 +197,21 @@ def tick(now=None) -> int:
     return ran
 
 
+def _beat(job):
+    """Heartbeat for one job run (app/collector/heartbeat.py). A no-op if that module cannot load."""
+    try:
+        from app.collector.heartbeat import beat
+    except Exception:
+        return nullcontext()
+    return beat(job)
+
+
 def run_scheduler_loop(leader_event, interval_seconds: int = 60) -> None:
     """Leader-guarded daemon thread, same pattern as app/reports/worker.run_sweeper_loop."""
     while True:
         if not leader_event.is_set():
             logger.warning("[report-scheduler] leadership lost -- stopping")
             return
-        tick()
+        with _beat("report_scheduler"):
+            tick()
         time.sleep(interval_seconds)

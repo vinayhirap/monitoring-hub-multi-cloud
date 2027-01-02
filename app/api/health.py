@@ -14,6 +14,9 @@ Collector freshness is read from aws_accounts.last_synced_at, which the metrics
 runner stamps after each account sync. An account is "stale" when that stamp is older
 than STALE_AFTER_SECONDS (3 x the 15-minute low tier). With no active accounts the
 collector status is "idle", not "stale".
+
+`jobs` is one entry per background job (app/collector/heartbeat.py); any stuck, stale or failing job makes the
+overall status "degraded". /live and /ready do not depend on it.
 """
 import os
 import time
@@ -23,6 +26,7 @@ from fastapi.responses import JSONResponse
 
 from app.db import get_connection
 from app.auth.permissions import require_permission
+from app.collector import heartbeat
 
 router = APIRouter(prefix="/api/health", tags=["health"])
 
@@ -118,10 +122,14 @@ def detail(current_user: dict = Depends(require_permission("operations.view"))):
         overall = "down"
     elif collector.get("status") in ("stale", None) or "error" in collector:
         overall = "degraded"
+    jobs = heartbeat.report() if ok else {"status": "unknown", "problems": [], "items": []}
+    if ok and jobs["status"] in ("degraded", "unknown"):
+        overall = "degraded"
     return {
         "status": overall,
         "version": VERSION,
         "database": {"ok": ok, "latency_ms": latency},
         "collector": collector,
+        "jobs": jobs,
         "llm_summaries_enabled": os.getenv("LLM_SUMMARY_ENABLED", "false").lower() == "true",
     }

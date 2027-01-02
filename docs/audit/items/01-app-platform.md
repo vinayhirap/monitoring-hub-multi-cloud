@@ -5,6 +5,7 @@ Take a before/after snapshot on prod for each step.
 
 - [x] 0. Remove unused modules (cloudwatch.py, discovery_ec2.py, ec2_cpu_collector.py)
 - [ ] A. Heartbeat for every background job, shown in health detail
+      (built: app/collector/heartbeat.py, migration 155; waiting for dev and prod check)
 - [ ] B. External "I'm alive" ping, sent only while jobs are healthy
 - [ ] C. DB pool waits briefly, then returns 503
 - [x] D. CI runs tests and the frontend build

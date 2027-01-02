@@ -2,7 +2,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends
 from fastapi.middleware.cors import CORSMiddleware
 import asyncio
@@ -68,6 +68,15 @@ async def _safe_redis_listener():
         logger.warning(f"Redis listener crashed (server continues): {e}")
 
 
+def _beat(job):
+    """Heartbeat for one job run (app/collector/heartbeat.py). A no-op if that module cannot load."""
+    try:
+        from app.collector.heartbeat import beat
+    except Exception:
+        return nullcontext()
+    return beat(job)
+
+
 def _run_collector(leader_event):
     try:
         from app.collector.scheduler import run_loop
@@ -96,7 +105,8 @@ def _run_describe_poll_loop(leader_event):
             logger.warning("[describe-poll] leadership lost -- stopping this loop")
             return
         try:
-            poll_all()
+            with _beat("describe_poll"):
+                poll_all()
         except Exception as e:
             logger.warning(f"Describe-poll loop error: {e}")
         time.sleep(interval)
@@ -113,6 +123,11 @@ def _run_multicloud_collector(leader_event):
 
 
 def _start_all_collector_threads(leader_event, collector_enabled=True, describe_poll_enabled=True):
+    try:
+        from app.collector.heartbeat import register_jobs
+        register_jobs()
+    except Exception as e:
+        logger.warning(f"Heartbeat registration failed (non-fatal): {e}")
     if collector_enabled:
         threading.Thread(target=_run_collector, args=(leader_event,), daemon=True, name="collector").start()
     if describe_poll_enabled:

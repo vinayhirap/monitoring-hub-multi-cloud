@@ -75,6 +75,7 @@ import os
 import time
 import logging
 import threading
+from contextlib import nullcontext
 
 from app.providers.azure.metric_catalog_data import CURATED as AZURE_CURATED
 from app.providers.gcp.metric_catalog_data import CURATED as GCP_CURATED
@@ -160,66 +161,91 @@ def _window_for(interval_seconds, buffer_seconds=300):
     return interval_seconds + buffer_seconds
 
 
+def _beat(job):
+    """Heartbeat for one job run (app/collector/heartbeat.py). A no-op if that module cannot load."""
+    try:
+        from app.collector.heartbeat import beat
+    except Exception:
+        return nullcontext()
+    return beat(job)
+
+
 def _run_azure_pass(tier_label, only_metric_names, categories, window_seconds=600):
     from app.providers.azure.metrics_collector import collect_all_azure_accounts
-    try:
-        result = collect_all_azure_accounts(categories=categories, only_metric_names=only_metric_names,
-                                             window_seconds=window_seconds, tier_label=tier_label)
-        logger.info(
-            f"[multicloud:azure:{tier_label}] {result['accounts']} account(s), "
-            f"{result['pushed']} datapoints written directly"
-            + (f", {len(result['errors'])} account(s) had errors" if result["errors"] else "")
-        )
-    except Exception as e:
-        logger.error(f"[multicloud:azure:{tier_label}] collection cycle crashed: {e}")
+    with _beat(f"azure.{tier_label}") as run:
+        try:
+            result = collect_all_azure_accounts(categories=categories, only_metric_names=only_metric_names,
+                                                 window_seconds=window_seconds, tier_label=tier_label)
+            logger.info(
+                f"[multicloud:azure:{tier_label}] {result['accounts']} account(s), "
+                f"{result['pushed']} datapoints written directly"
+                + (f", {len(result['errors'])} account(s) had errors" if result["errors"] else "")
+            )
+            if run and result["errors"] and len(result["errors"]) >= result["accounts"]:
+                run.fail(f"every account failed ({len(result['errors'])})")
+        except Exception as e:
+            logger.error(f"[multicloud:azure:{tier_label}] collection cycle crashed: {e}")
+            if run:
+                run.fail(e)
 
 
 def _run_azure_discovery():
     """One discovery cycle for every active Azure account, then the same environment re-classification AWS runs
     after its discovery. Never raises."""
-    try:
-        from app.providers.registry import get_provider
-        import app.providers  # noqa: F401  (registers the providers)
-        get_provider("azure").discover_resources()
+    with _beat("azure.discovery") as run:
         try:
-            from app.collector.env_sync import sync_after_discovery
-            sync_after_discovery()
+            from app.providers.registry import get_provider
+            import app.providers  # noqa: F401  (registers the providers)
+            get_provider("azure").discover_resources()
+            try:
+                from app.collector.env_sync import sync_after_discovery
+                sync_after_discovery()
+            except Exception as e:
+                logger.warning(f"[multicloud:azure:discovery] env sync failed (non-fatal): {e}")
+            logger.info("[multicloud:azure:discovery] cycle complete")
         except Exception as e:
-            logger.warning(f"[multicloud:azure:discovery] env sync failed (non-fatal): {e}")
-        logger.info("[multicloud:azure:discovery] cycle complete")
-    except Exception as e:
-        logger.error(f"[multicloud:azure:discovery] cycle crashed: {e}")
+            logger.error(f"[multicloud:azure:discovery] cycle crashed: {e}")
+            if run:
+                run.fail(e)
 
 
 def _run_gcp_discovery():
     """One discovery cycle for every active GCP account, then the same environment re-classification AWS and Azure
     run after theirs. Never raises."""
-    try:
-        from app.providers.registry import get_provider
-        import app.providers  # noqa: F401  (registers the providers)
-        get_provider("gcp").discover_resources()
+    with _beat("gcp.discovery") as run:
         try:
-            from app.collector.env_sync import sync_after_discovery
-            sync_after_discovery()
+            from app.providers.registry import get_provider
+            import app.providers  # noqa: F401  (registers the providers)
+            get_provider("gcp").discover_resources()
+            try:
+                from app.collector.env_sync import sync_after_discovery
+                sync_after_discovery()
+            except Exception as e:
+                logger.warning(f"[multicloud:gcp:discovery] env sync failed (non-fatal): {e}")
+            logger.info("[multicloud:gcp:discovery] cycle complete")
         except Exception as e:
-            logger.warning(f"[multicloud:gcp:discovery] env sync failed (non-fatal): {e}")
-        logger.info("[multicloud:gcp:discovery] cycle complete")
-    except Exception as e:
-        logger.error(f"[multicloud:gcp:discovery] cycle crashed: {e}")
+            logger.error(f"[multicloud:gcp:discovery] cycle crashed: {e}")
+            if run:
+                run.fail(e)
 
 
 def _run_gcp_pass(tier_label, only_metric_names, categories, window_seconds=600):
     from app.providers.gcp.metrics_collector import collect_all_gcp_accounts
-    try:
-        result = collect_all_gcp_accounts(categories=categories, only_metric_names=only_metric_names,
-                                           window_seconds=window_seconds, tier_label=tier_label)
-        logger.info(
-            f"[multicloud:gcp:{tier_label}] {result['accounts']} account(s), "
-            f"{result['pushed']} datapoints written directly"
-            + (f", {len(result['errors'])} account(s) had errors" if result["errors"] else "")
-        )
-    except Exception as e:
-        logger.error(f"[multicloud:gcp:{tier_label}] collection cycle crashed: {e}")
+    with _beat(f"gcp.{tier_label}") as run:
+        try:
+            result = collect_all_gcp_accounts(categories=categories, only_metric_names=only_metric_names,
+                                               window_seconds=window_seconds, tier_label=tier_label)
+            logger.info(
+                f"[multicloud:gcp:{tier_label}] {result['accounts']} account(s), "
+                f"{result['pushed']} datapoints written directly"
+                + (f", {len(result['errors'])} account(s) had errors" if result["errors"] else "")
+            )
+            if run and result["errors"] and len(result["errors"]) >= result["accounts"]:
+                run.fail(f"every account failed ({len(result['errors'])})")
+        except Exception as e:
+            logger.error(f"[multicloud:gcp:{tier_label}] collection cycle crashed: {e}")
+            if run:
+                run.fail(e)
 
 
 def run_once(categories=None):

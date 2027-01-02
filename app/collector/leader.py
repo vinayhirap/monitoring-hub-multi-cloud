@@ -110,6 +110,16 @@ def _lock_holder(conn):
         cur.close()
 
 
+def _heartbeat():
+    """Records that a leader is alive (audit 01-A). Never raises, never affects the lock connection."""
+    try:
+        from app.collector.heartbeat import beat
+        with beat("leader"):
+            pass
+    except Exception:
+        pass
+
+
 def run_when_leader(start_fn, poll_interval: int = POLL_INTERVAL_SECONDS) -> None:
     """
     Starts a background thread that only calls start_fn(leader_event) once,
@@ -150,6 +160,7 @@ def run_when_leader(start_fn, poll_interval: int = POLL_INTERVAL_SECONDS) -> Non
         started = False
         leader_event = None
         my_connection_id = None
+        last_beat = 0.0
         while True:
             try:
                 if conn is None:
@@ -188,6 +199,9 @@ def run_when_leader(start_fn, poll_interval: int = POLL_INTERVAL_SECONDS) -> Non
                             f"(connection id {my_connection_id!r}) -- currently held by "
                             f"{holder!r}"
                         )
+                    if time.monotonic() - last_beat >= 60:
+                        last_beat = time.monotonic()
+                        _heartbeat()
             except Exception as e:
                 logger.warning(f"[leader] lock check failed, will retry: {e}")
                 if leader_event is not None:

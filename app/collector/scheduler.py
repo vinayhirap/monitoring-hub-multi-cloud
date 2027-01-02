@@ -92,6 +92,7 @@ Cost impact (3 accounts, illustrative -- see real DEV numbers below):
 import time
 import logging
 import threading
+from contextlib import nullcontext
 from datetime import datetime
 from app.db import get_connection
 
@@ -111,6 +112,15 @@ DISCOVERY_INTERVAL = 900     # 15 min — aligned with low tier
 STL_INTERVAL       = 86400   # 24 h  — STL baseline upgrade is CPU-heavy (~30 min single-threaded
                              #         on prod, 2026-09-29 incident); daily is plenty for a
                              #         168-bucket weekly baseline.
+
+
+def _beat(job):
+    """Heartbeat for one job run (app/collector/heartbeat.py). A no-op if that module cannot load."""
+    try:
+        from app.collector.heartbeat import beat
+    except Exception:
+        return nullcontext()
+    return beat(job)
 
 
 def _get_active_accounts():
@@ -190,8 +200,9 @@ def run_once(tier="standard"):
             log_event("synthetic_prune_failed",
                       f"prune_synthetic_results failed (non-fatal): {e}", severity="WARNING")
         try:
-            from app.collector.retention import run_retention
-            run_retention()          # resolved alerts (default 400 d) + notification log (90 d); audit D3/D9
+            with _beat("low.retention"):
+                from app.collector.retention import run_retention
+                run_retention()          # resolved alerts (default 400 d) + notification log (90 d); audit D3/D9
         except Exception as e:
             log_event("retention_failed", f"run_retention failed (non-fatal): {e}", severity="WARNING")
         try:
@@ -201,8 +212,9 @@ def run_once(tier="standard"):
             log_event("cloud_events_prune_failed",
                       f"prune_cloud_events failed (non-fatal): {e}", severity="WARNING")
         try:
-            from app.collector.baseline import recompute_baselines
-            recompute_baselines()
+            with _beat("low.baselines"):
+                from app.collector.baseline import recompute_baselines
+                recompute_baselines()
         except Exception as e:
             log_event("baseline_recompute_failed",
                       f"recompute_baselines failed (non-fatal, static thresholds still apply): {e}",
@@ -237,8 +249,9 @@ def run_once(tier="standard"):
         # repeatedly at a threshold below these resources' normal
         # traffic level).
         try:
-            from app.collector.threshold_tuning import auto_tune_static_thresholds
-            auto_tune_static_thresholds()
+            with _beat("low.threshold_tuning"):
+                from app.collector.threshold_tuning import auto_tune_static_thresholds
+                auto_tune_static_thresholds()
         except Exception as e:
             log_event("threshold_tuning_failed",
                       f"auto_tune_static_thresholds failed (non-fatal): {e}", severity="WARNING")
@@ -253,8 +266,9 @@ def run_once(tier="standard"):
         # so one failing doesn't block the others or this tier's other
         # existing work.
         try:
-            from app.aws.cloudtrail_collector import poll_cloud_events
-            poll_cloud_events()
+            with _beat("low.cloudtrail"):
+                from app.aws.cloudtrail_collector import poll_cloud_events
+                poll_cloud_events()
         except Exception as e:
             log_event("cloudtrail_poll_failed",
                       f"poll_cloud_events failed (non-fatal): {e}", severity="WARNING")
@@ -271,14 +285,16 @@ def run_once(tier="standard"):
         # (scikit-learn + pandas, no cloud API calls) -- see
         # AI_ML_ROADMAP.md Section 7.
         try:
-            from app.collector.multivariate_anomaly import detect_multivariate_anomalies
-            detect_multivariate_anomalies()
+            with _beat("low.anomaly"):
+                from app.collector.multivariate_anomaly import detect_multivariate_anomalies
+                detect_multivariate_anomalies()
         except Exception as e:
             log_event("multivariate_anomaly_failed",
                       f"detect_multivariate_anomalies failed (non-fatal): {e}", severity="WARNING")
         try:
-            from app.collector.correlate import correlate_alerts_into_incidents
-            correlate_alerts_into_incidents()
+            with _beat("low.correlation"):
+                from app.collector.correlate import correlate_alerts_into_incidents
+                correlate_alerts_into_incidents()
         except Exception as e:
             log_event("incident_correlation_failed",
                       f"correlate_alerts_into_incidents failed (non-fatal): {e}", severity="WARNING")
@@ -315,7 +331,8 @@ def run_once(tier="standard"):
             from app.collector.metrics_vm_sync import sync_metrics_from_vm
             sync_metrics_from_vm()
         try:
-            evaluate_alerts()
+            with _beat("alerts.evaluate"):
+                evaluate_alerts()
         except Exception as e:
             log_event("alert_eval_failed", f"evaluate_alerts failed: {e}", severity="ERROR")
             raise
@@ -324,19 +341,21 @@ def run_once(tier="standard"):
         # never outlive the alert that caused it by up to 15 minutes.
         try:
             from app.collector.health_score import recompute_health_scores
-            with _health_lock:
+            with _beat("health_score"), _health_lock:
                 recompute_health_scores()
         except Exception as e:
             log_event("health_score_failed",
                       f"recompute_health_scores (post-evaluation) failed (non-fatal): {e}", severity="WARNING")
         try:
-            from app.notifications.sender import resolve_pagerduty_incidents
-            resolve_pagerduty_incidents()
+            with _beat("pagerduty_resolve"):
+                from app.notifications.sender import resolve_pagerduty_incidents
+                resolve_pagerduty_incidents()
         except Exception as e:
             log_event("pagerduty_resolve_failed", f"resolve_pagerduty_incidents failed (non-fatal): {e}", severity="WARNING")
         try:
-            from app.collector.escalation import evaluate_escalations
-            evaluate_escalations()
+            with _beat("escalation"):
+                from app.collector.escalation import evaluate_escalations
+                evaluate_escalations()
         except Exception as e:
             log_event("escalation_eval_failed", f"evaluate_escalations failed (non-fatal): {e}", severity="WARNING")
         # Email rules (Email & Reports centre): ONE sweep per standard cycle for alerts resolved and incidents opened or
@@ -403,7 +422,8 @@ def _discovery_loop(leader_event):
         t0 = time.time()
         try:
             logger.info("[discovery] starting")
-            run_discovery_once()
+            with _beat("aws.discovery"):
+                run_discovery_once()
         except Exception as e:
             logger.error(f"Discovery error: {e}")
         _stop_event.wait(timeout=max(1, DISCOVERY_INTERVAL - (time.time() - t0)))
@@ -424,7 +444,8 @@ def _low_tier_loop(leader_event, last_low):
         t0 = time.time()
         logger.info("[low-tier] starting")
         try:
-            run_once("low")
+            with _beat("aws.low"):
+                run_once("low")
             _mark_tier_completed("low")
             logger.info(f"[low-tier] done in {time.time() - t0:.0f}s")
         except Exception as e:
@@ -639,7 +660,8 @@ def run_loop(leader_event=None):
                 # ── Critical tier (2 min) ─────────────────────────────
                 logger.info(f"[Cycle {cycle}] critical tier")
                 try:
-                    run_once("critical")
+                    with _beat("aws.critical"):
+                        run_once("critical")
                     _mark_tier_completed("critical")   # lets the UI show when the 2-min tier REALLY last ran
                 except Exception as e:
                     logger.error(f"Critical tier error: {e}")
@@ -652,7 +674,8 @@ def run_loop(leader_event=None):
                 # counts as an extra cycle.
                 try:
                     from app.collector.alert_evaluator import evaluate_alerts
-                    evaluate_alerts(p1_only=True)
+                    with _beat("alerts.p1"):
+                        evaluate_alerts(p1_only=True)
                 except Exception as e:
                     logger.error(f"P1 alert evaluation error: {e}")
 
@@ -664,8 +687,9 @@ def run_loop(leader_event=None):
                 # run_due_checks() docstring) -- cheap to call every 2-min tick
                 # even when nothing is due yet.
                 try:
-                    from app.collector.synthetic import run_due_checks
-                    run_due_checks()
+                    with _beat("synthetic"):
+                        from app.collector.synthetic import run_due_checks
+                        run_due_checks()
                 except Exception as e:
                     logger.error(f"Synthetic check tier error: {e}")
 
@@ -675,24 +699,27 @@ def run_loop(leader_event=None):
                 # 2-min critical-tier tick so silencing activates/deactivates
                 # promptly at a window's exact start/end time.
                 try:
-                    from app.collector.maintenance import sync_maintenance_silencing
-                    sync_maintenance_silencing()
+                    with _beat("maintenance"):
+                        from app.collector.maintenance import sync_maintenance_silencing
+                        sync_maintenance_silencing()
                 except Exception as e:
                     logger.error(f"Maintenance-window silencing sync error: {e}")
 
                 _require_leader(leader_event)
                 # Host agent heartbeat watchdog (Phase D). No-op unless HOST_AGENT_ENABLED=true.
                 try:
-                    from app.collector.host_agent_watchdog import run_watchdog
-                    run_watchdog()
+                    with _beat("host_watchdog"):
+                        from app.collector.host_agent_watchdog import run_watchdog
+                        run_watchdog()
                 except Exception as e:
                     logger.error(f"Host agent watchdog error: {e}")
 
                 _require_leader(leader_event)
                 # Cost-jump alert (DB reads only, throttled to every 10 min inside; no-op unless COST_JUMP_ALERT_ENABLED=true).
                 try:
-                    from app.collector.cost_jump_alert import run_cost_jump_check
-                    run_cost_jump_check()
+                    with _beat("cost_jump"):
+                        from app.collector.cost_jump_alert import run_cost_jump_check
+                        run_cost_jump_check()
                 except Exception as e:
                     logger.error(f"Cost-jump alert error: {e}")
 
@@ -702,7 +729,8 @@ def run_loop(leader_event=None):
                 std_started = time.time()
                 logger.info(f"[Cycle {cycle}] standard tier")
                 try:
-                    run_once("standard")
+                    with _beat("aws.standard"):
+                        run_once("standard")
                     _mark_tier_completed("standard")
                 except Exception as e:
                     logger.error(f"Standard tier error: {e}")
@@ -720,7 +748,8 @@ def run_loop(leader_event=None):
             if now - last_extended >= EXTENDED_INTERVAL:
                 logger.info(f"[Cycle {cycle}] extended tier")
                 try:
-                    run_once("extended")
+                    with _beat("aws.extended"):
+                        run_once("extended")
                     _mark_tier_completed("extended")
                 except Exception as e:
                     logger.error(f"Extended tier error: {e}")
@@ -738,7 +767,8 @@ def run_loop(leader_event=None):
             if now - last_slow_extended >= SLOW_EXTENDED_INTERVAL:
                 logger.info(f"[Cycle {cycle}] slow_extended tier")
                 try:
-                    run_once("slow_extended")
+                    with _beat("aws.slow_extended"):
+                        run_once("slow_extended")
                     _mark_tier_completed("slow_extended")
                 except Exception as e:
                     logger.error(f"Slow-extended tier error: {e}")

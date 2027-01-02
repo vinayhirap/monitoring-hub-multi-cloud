@@ -32,6 +32,7 @@ import queue
 import re
 import threading
 import time
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 from app.email import alert_rules, delivery_log, recipients
@@ -354,9 +355,19 @@ class _Worker:
         return not self._q.unfinished_tasks
 
 
+def _beat(job):
+    """Heartbeat for one job run (app/collector/heartbeat.py). A no-op if that module cannot load."""
+    try:
+        from app.collector.heartbeat import beat
+    except Exception:
+        return nullcontext()
+    return beat(job)
+
+
 def _handle(job):
     if job.get("type") == "sweep":
-        sweep()
+        with _beat("email_rule_sweep"):
+            sweep()
     else:
         dispatch_many([(job["event"], job["ctx"])])
 

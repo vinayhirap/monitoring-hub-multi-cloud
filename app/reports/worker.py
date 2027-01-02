@@ -31,6 +31,7 @@ import os
 import socket
 import time
 import traceback
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 from app.audit import write_audit
@@ -227,6 +228,15 @@ def sweep_stuck_jobs() -> int:
     return len(stuck) + len(orphaned_ids)
 
 
+def _beat(job):
+    """Heartbeat for one job run (app/collector/heartbeat.py). A no-op if that module cannot load."""
+    try:
+        from app.collector.heartbeat import beat
+    except Exception:
+        return nullcontext()
+    return beat(job)
+
+
 def run_sweeper_loop(leader_event, interval_seconds: int = 120) -> None:
     """Started as one leader-guarded daemon thread from app/main.py,
     mirroring the collector's own leader-election pattern so only one
@@ -236,7 +246,8 @@ def run_sweeper_loop(leader_event, interval_seconds: int = 120) -> None:
             logger.warning("[report-sweeper] leadership lost -- stopping")
             return
         try:
-            n = sweep_stuck_jobs()
+            with _beat("report_sweeper"):
+                n = sweep_stuck_jobs()
             if n:
                 logger.warning(f"[report-sweeper] requeued/failed {n} stuck report job(s)")
         except Exception as e:

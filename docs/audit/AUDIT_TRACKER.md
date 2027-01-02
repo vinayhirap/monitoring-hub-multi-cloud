@@ -70,4 +70,5 @@ Statuses: Todo, In audit, Building, On dev, Done, Skipped.
 
 ## Notes for other items
 
-None yet.
+- 25: tests/test_environment_governance_integration.py has 4 failing tests on MySQL 8 (MH_TEST_DB=1), seen before
+  the item 01 heartbeat change. CI skips these database tests.
