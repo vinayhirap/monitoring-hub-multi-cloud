@@ -41,7 +41,7 @@ class _Conn:
 
 def _load(monkeypatch, rows=(), broken=False, accounts=1, **env):
     for key in ("COLLECTOR_ENABLED", "DESCRIBE_POLL_ENABLED", "HOST_AGENT_ENABLED", "REPORTS_ENABLED",
-                "EMAIL_CENTER_ENABLED"):
+                "EMAIL_CENTER_ENABLED", "HEALTHCHECK_PING_URL"):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)

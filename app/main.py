@@ -154,6 +154,10 @@ def _start_all_collector_threads(leader_event, collector_enabled=True, describe_
     if os.getenv("EMAIL_CENTER_ENABLED", "false").strip().lower() in ("true", "1", "yes"):
         from app.reports.scheduler import run_scheduler_loop
         threading.Thread(target=run_scheduler_loop, args=(leader_event,), daemon=True, name="report-scheduler").start()
+    # External "I'm alive" ping (audit 01-B): off unless HEALTHCHECK_PING_URL is set.
+    if os.getenv("HEALTHCHECK_PING_URL", "").strip():
+        from app.collector.external_ping import run_loop as run_ping_loop
+        threading.Thread(target=run_ping_loop, args=(leader_event,), daemon=True, name="external-ping").start()
 
 
 @asynccontextmanager

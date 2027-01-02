@@ -69,6 +69,7 @@ JOBS = {
     "report_sweeper": ("reports", 900),
     "report_scheduler": ("email_center", 600),
     "email_rule_sweep": ("email_sweep", 1200),
+    "external_ping": ("ping", 600),
 }
 
 # These only run when at least one account is active (scheduler.run_once returns early otherwise).
@@ -94,6 +95,7 @@ def enabled_groups():
         "reports": leader and _flag("REPORTS_ENABLED") in _TRUE,
         "email_center": leader and email,
         "email_sweep": collector and email,
+        "ping": leader and bool(os.getenv("HEALTHCHECK_PING_URL", "").strip()),
     }
     return {group for group, is_on in on.items() if is_on}
 

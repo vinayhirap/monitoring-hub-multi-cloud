@@ -4,9 +4,9 @@ Rule: no change may disturb current collection, alerting or the numbers shown.
 Take a before/after snapshot on prod for each step.
 
 - [x] 0. Remove unused modules (cloudwatch.py, discovery_ec2.py, ec2_cpu_collector.py)
-- [ ] A. Heartbeat for every background job, shown in health detail
-      (built: app/collector/heartbeat.py, migration 155; waiting for dev and prod check)
+- [x] A. Heartbeat for every background job, shown in health detail
 - [ ] B. External "I'm alive" ping, sent only while jobs are healthy
+      (built: app/collector/external_ping.py, HEALTHCHECK_PING_URL; waiting for dev and prod check)
 - [ ] C. DB pool waits briefly, then returns 503
 - [x] D. CI runs tests and the frontend build
 - [x] E. Safe redeploy, no VictoriaMetrics check, nightly DB backup (scripts/db_backup.sh)
