@@ -8,7 +8,7 @@ Statuses: Todo, In audit, Building, On dev, Done, Skipped.
 
 | # | Item | Priority | Status | Chat date | Commits |
 |---|---|---|---|---|---|
-| 01 | App platform: live updates, caching, DB pool, health, deploy, CI, tests, repo cleanup | P1 | Building | 2027-01-02 | |
+| 01 | App platform: live updates, caching, DB pool, health, deploy, CI, tests, repo cleanup | P1 | Done | 2027-01-02 | 2ead6a0, 54cf1bc, 2b34d14, 0eeb16d, 1f16f71, 3f581bb, 8051cfa |
 | 02 | Login, sessions, password reset, SAML SSO, CSRF, rate limit | P1 | In audit | 2027-01-02 | |
 | 03 | Access control: users, groups, roles, scopes, reviews | P1 | Todo | | |
 
@@ -72,3 +72,7 @@ Statuses: Todo, In audit, Building, On dev, Done, Skipped.
 
 - 25: tests/test_environment_governance_integration.py has 4 failing tests on MySQL 8 (MH_TEST_DB=1), seen before
   the item 01 heartbeat change. CI skips these database tests.
+- 01 (left over, not scheduled): the external "I'm alive" ping (01-B) is not set up on prod, so nothing outside
+  the server reports it if the app stops. The code is ready; it needs HEALTHCHECK_PING_URL.
+- 01 (later): one deploy script with rollback; repo cleanup (including the switched-off VictoriaMetrics sync and
+  client, once installers no longer patch them).
