@@ -19,6 +19,7 @@ import logging
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from mysql.connector.errors import PoolError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.request_context import get_request_id
@@ -69,7 +70,20 @@ def _validation_exception_handler(request: Request, exc: RequestValidationError)
     )
 
 
+def _pool_busy_handler(request: Request, exc: Exception):
+    """No database connection free (audit 01-C): temporary, so say "retry" rather than 500."""
+    rid = _rid(request)
+    logger.warning("DB busy on %s %s", request.method, request.url.path)
+    headers = {"Retry-After": "2"}
+    if rid:
+        headers["X-Request-ID"] = rid
+    message = "The server is busy, please retry in a few seconds"
+    return JSONResponse(status_code=503, content=build_body(503, message, message, rid), headers=headers)
+
+
 def _unhandled_exception_handler(request: Request, exc: Exception):
+    if isinstance(exc, PoolError):       # raised inside a middleware, which skips the handler below
+        return _pool_busy_handler(request, exc)
     rid = _rid(request)
     logger.error("Unhandled %s on %s %s", type(exc).__name__, request.method, request.url.path,
                  exc_info=(type(exc), exc, exc.__traceback__))
@@ -83,4 +97,5 @@ def _unhandled_exception_handler(request: Request, exc: Exception):
 def install(app) -> None:
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)
+    app.add_exception_handler(PoolError, _pool_busy_handler)
     app.add_exception_handler(Exception, _unhandled_exception_handler)

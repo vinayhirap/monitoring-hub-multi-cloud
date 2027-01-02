@@ -4,8 +4,10 @@ See apply_db_pool_leak_and_leader_election_fix.py's module docstring
 for the full incident writeup (Sep 5 2026 pool-exhaustion outage) this
 file's leak-guard and larger pool_size were written to fix.
 """
+import asyncio
 import os
 import logging
+import time
 import weakref
 import mysql.connector
 from mysql.connector import pooling
@@ -18,6 +20,10 @@ logger = logging.getLogger(__name__)
 # leader.py), on top of normal request + background-collector traffic.
 # Override via DB_POOL_SIZE if you change --workers count.
 _POOL_SIZE = int(os.getenv("DB_POOL_SIZE", 20))
+
+
+# How long a caller waits for a free connection before giving up (audit 01-C). 0 = fail at once.
+_POOL_WAIT_SECONDS = float(os.getenv("DB_POOL_WAIT_SECONDS", 3))
 
 
 def _require_db_password() -> str:
@@ -47,6 +53,45 @@ _pool = pooling.MySQLConnectionPool(
 )
 
 
+def _on_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def _take_from_pool():
+    """
+    mysql-connector raises "pool exhausted" at once instead of waiting, so a
+    short burst became errors. Wait briefly for a connection to come back.
+
+    Never waits on the asyncio event loop thread: sleeping there would freeze
+    every request, including the ones that need to finish to free a connection.
+    """
+    deadline = None
+    delay = 0.02
+    while True:
+        try:
+            return _pool.get_connection()
+        except mysql.connector.errors.PoolError as exc:
+            if "exhausted" not in str(exc):
+                raise
+            now = time.monotonic()
+            if deadline is None:
+                if _POOL_WAIT_SECONDS <= 0 or _on_event_loop():
+                    raise
+                deadline = now + _POOL_WAIT_SECONDS
+            if now >= deadline:
+                logger.warning(
+                    f"DB pool exhausted: no connection free after {_POOL_WAIT_SECONDS:g}s "
+                    f"(DB_POOL_SIZE={_POOL_SIZE})"
+                )
+                raise
+            time.sleep(min(delay, deadline - now))
+            delay = min(delay * 2, 0.2)
+
+
 def get_connection():
     """
     Returns a pooled connection with a leak-guard attached: if the
@@ -61,7 +106,7 @@ def get_connection():
     recovery is not instant, so it prevents a PERMANENT pool jam
     without guaranteeing low latency under a leak storm.
     """
-    conn = _pool.get_connection()
+    conn = _take_from_pool()
     state = {"closed": False}
     original_close = conn.close
 
