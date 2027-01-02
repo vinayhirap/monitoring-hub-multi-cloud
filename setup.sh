@@ -61,11 +61,21 @@ DB_USER="monitor"
 # ever actually created with "root123" -- this script cannot detect or fix
 # that retroactively (see the DEPLOY COMMANDS section of this audit for the
 # exact ALTER USER command to run).
+# Keep the live settings and keys: $REPO_DIR is deleted below. The copy stays in $APP_DIR/preserved (root only),
+# so a run that fails halfway can be repeated without losing them.
+PRESERVE_DIR="$APP_DIR/preserved"
+if [ -f "$REPO_DIR/.env" ]; then
+    mkdir -p "$PRESERVE_DIR" && chmod 700 "$PRESERVE_DIR"
+    cp -p "$REPO_DIR/.env" "$PRESERVE_DIR/env"
+    for d in config db_backups; do
+        if [ -d "$REPO_DIR/$d" ]; then mkdir -p "$PRESERVE_DIR/$d" && cp -a "$REPO_DIR/$d/." "$PRESERVE_DIR/$d/"; fi
+    done
+fi
 EXISTING_DB_PASSWORD=""
 EXISTING_CREDENTIAL_ENCRYPTION_KEY=""
-if [ -f "$REPO_DIR/.env" ]; then
-    EXISTING_DB_PASSWORD="$(grep -m1 '^DB_PASSWORD=' "$REPO_DIR/.env" 2>/dev/null | cut -d= -f2-)"
-    EXISTING_CREDENTIAL_ENCRYPTION_KEY="$(grep -m1 '^CREDENTIAL_ENCRYPTION_KEY=' "$REPO_DIR/.env" 2>/dev/null | cut -d= -f2-)"
+if [ -f "$PRESERVE_DIR/env" ]; then
+    EXISTING_DB_PASSWORD="$(grep -m1 '^DB_PASSWORD=' "$PRESERVE_DIR/env" 2>/dev/null | cut -d= -f2-)"
+    EXISTING_CREDENTIAL_ENCRYPTION_KEY="$(grep -m1 '^CREDENTIAL_ENCRYPTION_KEY=' "$PRESERVE_DIR/env" 2>/dev/null | cut -d= -f2-)"
 fi
 if [ -n "$EXISTING_DB_PASSWORD" ]; then
     DB_PASS="$EXISTING_DB_PASSWORD"
@@ -90,7 +100,7 @@ fi
 #
 # VM_URL has NO port because nginx on the VM box reverse-proxies
 # 80 -> 127.0.0.1:8428 (VictoriaMetrics' real port).
-VM_URL="http://3.109.181.40"
+VM_URL=""   # VictoriaMetrics is not used
 AWS_DEFAULT_REGION="ap-south-1"
 
 REAL_USER="${SUDO_USER:-$USER}"
@@ -226,6 +236,17 @@ CREDENTIAL_ENCRYPTION_KEY=${CREDENTIAL_ENCRYPTION_KEY}
 COOKIE_SECURE=false
 CORS_ALLOWED_ORIGINS=http://${PUBLIC_IP}
 EOF
+# Redeploy: put the previous .env back unchanged, so no setting or secret is lost.
+if [ -f "$PRESERVE_DIR/env" ]; then
+    cp -p "$PRESERVE_DIR/env" "$REPO_DIR/.env"
+    echo "Restored the previous .env (all settings kept)."
+fi
+for d in config db_backups; do
+    if [ -d "$PRESERVE_DIR/$d" ]; then
+        mkdir -p "$REPO_DIR/$d" && cp -a "$PRESERVE_DIR/$d/." "$REPO_DIR/$d/"
+        chown -R "$REAL_USER":"$REAL_USER" "$REPO_DIR/$d"
+    fi
+done
 chown "$REAL_USER":"$REAL_USER" "$REPO_DIR/.env"
 chmod 600 "$REPO_DIR/.env"
 echo "Generated JWT_SECRET and CREDENTIAL_ENCRYPTION_KEY — .env is the only"

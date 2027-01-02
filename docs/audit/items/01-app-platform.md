@@ -8,7 +8,7 @@ Take a before/after snapshot on prod for each step.
 - [ ] B. External "I'm alive" ping, sent only while jobs are healthy
 - [ ] C. DB pool waits briefly, then returns 503
 - [x] D. CI runs tests and the frontend build
-- [ ] E. Safe redeploy, no VictoriaMetrics check, nightly DB backup
+- [x] E. Safe redeploy, no VictoriaMetrics check, nightly DB backup (scripts/db_backup.sh)
 - [ ] F. WebSocket fixes and Redis status in health
 - [ ] Later: one deploy script with rollback; repo cleanup (including the
       switched-off VictoriaMetrics sync and client, once installers no longer patch them)

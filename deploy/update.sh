@@ -324,14 +324,6 @@ if [ "$FRONTEND_CODE" != "200" ]; then
     VERIFY_FAILED=true
 fi
 
-if [ -n "$VM_URL" ]; then
-    echo "--- VM box reachability ---"
-    if ! curl -m5 -sf "${VM_URL}/api/v1/query?query=up" > /dev/null; then
-        echo "FAIL: cannot reach ${VM_URL} from this server (check its Security Group)."
-        VERIFY_FAILED=true
-    fi
-fi
-
 if [ -f "$REPO_DIR/verify_deployment.py" ]; then
     sudo -u "$REAL_USER" "$VENV_DIR/bin/python3" "$REPO_DIR/verify_deployment.py" || VERIFY_FAILED=true
 fi

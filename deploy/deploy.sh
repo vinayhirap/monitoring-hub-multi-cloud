@@ -77,11 +77,21 @@ DB_USER="monitor"
 # one matters too) before the old app directory is removed, and reuse it.
 # Only a genuinely first-time install (no prior .env) gets a freshly
 # generated password.
+# Keep the live settings and keys: $REPO_DIR is deleted below. The copy stays in $APP_DIR/preserved (root only),
+# so a run that fails halfway can be repeated without losing them.
+PRESERVE_DIR="$APP_DIR/preserved"
+if [ -f "$REPO_DIR/.env" ]; then
+    mkdir -p "$PRESERVE_DIR" && chmod 700 "$PRESERVE_DIR"
+    cp -p "$REPO_DIR/.env" "$PRESERVE_DIR/env"
+    for d in config db_backups; do
+        if [ -d "$REPO_DIR/$d" ]; then mkdir -p "$PRESERVE_DIR/$d" && cp -a "$REPO_DIR/$d/." "$PRESERVE_DIR/$d/"; fi
+    done
+fi
 EXISTING_DB_PASSWORD=""
 EXISTING_CREDENTIAL_ENCRYPTION_KEY=""
-if [ -f "$REPO_DIR/.env" ]; then
-    EXISTING_DB_PASSWORD="$(grep -m1 '^DB_PASSWORD=' "$REPO_DIR/.env" 2>/dev/null | cut -d= -f2-)"
-    EXISTING_CREDENTIAL_ENCRYPTION_KEY="$(grep -m1 '^CREDENTIAL_ENCRYPTION_KEY=' "$REPO_DIR/.env" 2>/dev/null | cut -d= -f2-)"
+if [ -f "$PRESERVE_DIR/env" ]; then
+    EXISTING_DB_PASSWORD="$(grep -m1 '^DB_PASSWORD=' "$PRESERVE_DIR/env" 2>/dev/null | cut -d= -f2-)"
+    EXISTING_CREDENTIAL_ENCRYPTION_KEY="$(grep -m1 '^CREDENTIAL_ENCRYPTION_KEY=' "$PRESERVE_DIR/env" 2>/dev/null | cut -d= -f2-)"
 fi
 if [ -n "$EXISTING_DB_PASSWORD" ]; then
     DB_PASS="$EXISTING_DB_PASSWORD"
@@ -95,7 +105,7 @@ fi
 
 # test_server — VictoriaMetrics + YACE, ap-south-1 (Mumbai).
 # VM_URL has NO port: nginx on that box reverse-proxies 80 -> 127.0.0.1:8428.
-VM_URL="http://3.109.181.40"
+VM_URL=""   # VictoriaMetrics is not used
 AWS_DEFAULT_REGION="ap-south-1"
 
 REAL_USER="${SUDO_USER:-$USER}"
@@ -282,6 +292,17 @@ VM_URL=${VM_URL}
 AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION}
 PUBLIC_IP=${PUBLIC_IP}
 EOF
+# Redeploy: put the previous .env back unchanged, so no setting or secret is lost.
+if [ -f "$PRESERVE_DIR/env" ]; then
+    cp -p "$PRESERVE_DIR/env" "$REPO_DIR/.env"
+    echo "Restored the previous .env (all settings kept)."
+fi
+for d in config db_backups; do
+    if [ -d "$PRESERVE_DIR/$d" ]; then
+        mkdir -p "$REPO_DIR/$d" && cp -a "$PRESERVE_DIR/$d/." "$REPO_DIR/$d/"
+        chown -R "$REAL_USER":"$REAL_USER" "$REPO_DIR/$d"
+    fi
+done
 chown "$REAL_USER":"$REAL_USER" "$REPO_DIR/.env"
 chmod 600 "$REPO_DIR/.env"
 
@@ -651,16 +672,6 @@ if [ "$AUTH_ME_CODE" = "000" ] || [ "$LIVE_ACCOUNTS_CODE" = "000" ] || [ "$PERMI
 fi
 if [ "$FRONTEND_CODE" != "200" ]; then
     echo "FAIL: frontend (nginx) did not return 200 (got ${FRONTEND_CODE})."
-    VERIFY_FAILED=true
-fi
-
-echo "--- VM box reachability (Security Group check) ---"
-if ! curl -m5 -sf "${VM_URL}/api/v1/query?query=up" > /dev/null; then
-    echo "FAIL: cannot reach ${VM_URL} from this server."
-    echo "      Confirm 3.109.181.40's OWN Security Group allows inbound from"
-    echo "      ${PUBLIC_IP} on port 80 — this exact rule was found missing"
-    echo "      on a prior AuroGov Mumbai setup and caused every VM query/push"
-    echo "      to hang until connect-timeout instead of failing fast."
     VERIFY_FAILED=true
 fi
 
