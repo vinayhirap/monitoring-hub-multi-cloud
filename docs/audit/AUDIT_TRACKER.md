@@ -9,7 +9,7 @@ Statuses: Todo, In audit, Building, On dev, Done, Skipped.
 | # | Item | Priority | Status | Chat date | Commits |
 |---|---|---|---|---|---|
 | 01 | App platform: live updates, caching, DB pool, health, deploy, CI, tests, repo cleanup | P1 | Building | 2027-01-02 | |
-| 02 | Login, sessions, password reset, SAML SSO, CSRF, rate limit | P1 | Todo | | |
+| 02 | Login, sessions, password reset, SAML SSO, CSRF, rate limit | P1 | In audit | 2027-01-02 | |
 | 03 | Access control: users, groups, roles, scopes, reviews | P1 | Todo | | |
 
 ## Phase B. Data coming in
