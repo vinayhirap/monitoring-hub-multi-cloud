@@ -42,7 +42,7 @@ RBAC v2, rate limiting, session security, reports scoping, the WebSocket
 allowlist, and more. Coverage is still uneven: at the last audit 57 of the
 109 modules under `app/` were loaded directly by a test via `load_module()`,
 and these had no test referencing them at all: `app/aws/resource_discovery.py`,
-`app/collector/{baseline_stl,discovery_ec2,ec2_cpu_collector,integrity_check}.py`,
+`app/collector/{baseline_stl,integrity_check}.py`,
 `app/llm/{aws_docs,rca_report,rca_report_pdf}.py`, `app/nlquery/parser.py`,
 `app/providers/registry.py`. Route bodies are mostly tested through their
 helpers rather than end-to-end (there is no FastAPI `TestClient` fixture).

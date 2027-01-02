@@ -1,0 +1,14 @@
+# 01. App platform: work list
+
+Rule: no change may disturb current collection, alerting or the numbers shown.
+Take a before/after snapshot on prod for each step.
+
+- [ ] 0. Remove unused modules (cloudwatch.py, discovery_ec2.py, ec2_cpu_collector.py)
+- [ ] A. Heartbeat for every background job, shown in health detail
+- [ ] B. External "I'm alive" ping, sent only while jobs are healthy
+- [ ] C. DB pool waits briefly, then returns 503
+- [ ] D. CI runs tests and the frontend build
+- [ ] E. Safe redeploy, no VictoriaMetrics check, nightly DB backup
+- [ ] F. WebSocket fixes and Redis status in health
+- [ ] Later: one deploy script with rollback; repo cleanup (including the
+      switched-off VictoriaMetrics sync and client, once installers no longer patch them)

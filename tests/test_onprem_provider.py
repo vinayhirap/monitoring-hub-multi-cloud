@@ -22,7 +22,7 @@ def test_watchdog_imports_only_names_the_classifier_has():
             assert hasattr(classifier, name.strip()), name
 
 
-@pytest.mark.parametrize("path", ["app/collector/discovery_ec2.py", "app/aws/cloudtrail_collector.py",
+@pytest.mark.parametrize("path", ["app/aws/cloudtrail_collector.py",
                                   "app/aws/describe_polling.py"])
 def test_aws_only_loops_filter_by_provider(path):
     for clause in re.findall(r"WHERE status = 'active'[^\n]*", _src(path)):
